@@ -1,0 +1,19 @@
+# Common foreign terms accepted in Indonesian regulatory/business documents.
+management
+inventory
+regulatory
+control
+monitoring
+online
+offline
+website
+software
+hardware
+database
+meeting
+project
+review
+update
+upload
+download
+backup

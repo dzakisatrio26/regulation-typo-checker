@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+input/
+output/
+img_sample_test/
+tests/
+*.bak

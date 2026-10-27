@@ -1,0 +1,34 @@
+# Sampel acak PDF UU untuk --build-corpus-lexicon (seed=20261027, n=30).
+# Sumber: D:\STEALIEN\project verificator\Peraturan_0911\UU (1634 PDF, tidak termasuk PDF di input/).
+# Kriteria: >= 50% halaman punya text layer ketikan; PDF hasil scan dan scan dengan
+# lapisan OCR tak terlihat (render mode 3) dilewati.
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1965\UU 5-1965.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1960\UU Nomor 8 Tahun 1960.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1982\uu2-1982.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1999\uu15-1999.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1953\137. UU Nomor 22 Tahun 1953.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1958\UU No. 12 Tahun 1958.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 2006\uu2-2006.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 2019\uu13-2019pjl.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1994\UU 11 Tahun 1994.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 2016\uu nomor 7\uu7-2016pjl.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 2003\UU Nomor 7 Tahun 2003.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 2007\uu39-2007.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1981\uu5-1981.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1958\UU No 21 Tahun 1958.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 2010\uu9-2010pjl.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1992\UU Nomor 17 Tahun 1992.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1952\UU Nomor 18 Tahun 1952.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 2007\uu45-2007.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 2004\uu6-2004.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 2016\uu nomor 11\uu11-2016pjl.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1999\uu7-1999.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 2009\uu51-2009pjl.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 2003\UU Nomor 37 Tahun 2003.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1971\UU Nomor 5 Tahun 1971.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1958\UU No 76 Tahun  1958.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1948\UU Nomor 35 Tahun 1948.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 2008\UU0392008.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1946\uu17-1946.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1958\UU No 32 Tahun 1958.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 2002\UU Nomor 5 Tahun 2002.pdf

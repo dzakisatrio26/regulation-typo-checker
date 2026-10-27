@@ -1,0 +1,22 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+
+# Hasil typo checker (bisa dibuat ulang dari input/)
+output/
+
+# Backup lokal
+*.bak
+
+# Vercel CLI (dibuat oleh `vercel` / `vercel link`) dan environment lokal
+.vercel/
+.env
+.env*.local
+
+# OS / editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

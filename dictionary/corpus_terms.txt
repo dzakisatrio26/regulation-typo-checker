@@ -1,0 +1,33 @@
+# Leksikon korpus: token yang muncul di >= 3 dokumen berbeda (30 PDF).
+# Dibuat otomatis oleh typoDetectorV0.0.py --build-corpus-lexicon.
+# Dikelompokkan per df (jumlah dokumen yang memuat token), dari yang paling sering.
+# sumber: UU 5-1965.pdf
+# sumber: UU Nomor 8 Tahun 1960.pdf
+# sumber: uu2-1982.pdf
+# sumber: uu15-1999.pdf
+# sumber: 137. UU Nomor 22 Tahun 1953.pdf
+# sumber: UU No. 12 Tahun 1958.pdf
+# sumber: uu2-2006.pdf
+# sumber: uu13-2019pjl.pdf
+# sumber: UU 11 Tahun 1994.pdf
+# sumber: uu7-2016pjl.pdf
+# sumber: UU Nomor 7 Tahun 2003.pdf
+# sumber: uu39-2007.pdf
+# sumber: uu5-1981.pdf
+# sumber: UU No 21 Tahun 1958.pdf
+# sumber: uu9-2010pjl.pdf
+# sumber: UU Nomor 17 Tahun 1992.pdf
+# sumber: UU Nomor 18 Tahun 1952.pdf
+# sumber: uu45-2007.pdf
+# sumber: uu6-2004.pdf
+# sumber: uu11-2016pjl.pdf
+# sumber: uu7-1999.pdf
+# sumber: uu51-2009pjl.pdf
+# sumber: UU Nomor 37 Tahun 2003.pdf
+# sumber: UU Nomor 5 Tahun 1971.pdf
+# sumber: UU No 76 Tahun  1958.pdf
+# sumber: UU Nomor 35 Tahun 1948.pdf
+# sumber: UU0392008.pdf
+# sumber: uu17-1946.pdf
+# sumber: UU No 32 Tahun 1958.pdf
+# sumber: UU Nomor 5 Tahun 2002.pdf

@@ -1,0 +1,6 @@
+pymupdf==1.28.2
+pandas==2.2.3
+rapidfuzz==3.9.7
+PySastrawi==1.2.1
+pytesseract==0.3.13
+pillow==12.2.0

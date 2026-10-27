@@ -1,0 +1,12 @@
+# Historical spellings. These are reported as REVIEW with a modern spelling
+# suggestion supplied by historical_replacements.txt when available.
+djadi
+tjadi
+tjara
+djika
+oeang
+goeroe
+mentjoetji
+sjah
+jang
+pajah

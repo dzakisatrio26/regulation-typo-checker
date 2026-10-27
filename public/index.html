@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Typo Checker PDF</title>
+<style>
+  :root {
+    --bg: #f6f7f9;
+    --surface: #ffffff;
+    --text: #1d2330;
+    --muted: #5d6676;
+    --border: #d9dde4;
+    --accent: #2457c5;
+    --accent-text: #ffffff;
+    --danger-bg: #fdecec;
+    --danger-text: #9b1c1c;
+    --warn-bg: #fff6db;
+    --warn-text: #7a5300;
+    --c-high: #ff8080;
+    --c-review: #ffff80;
+    --c-historical: #ffbf80;
+    --c-foreign: #80bfff;
+    --c-technical: #80d9a6;
+    --c-spacing: #ffb3d9;
+    --c-encoding: #80e6e6;
+    --c-ocr-review: #cc99e6;
+    --c-hidden: #e3e5ea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14171d;
+      --surface: #1d2129;
+      --text: #e7eaf0;
+      --muted: #a0a8b6;
+      --border: #343a46;
+      --accent: #6f9bff;
+      --accent-text: #0d1220;
+      --danger-bg: #3b1d1d;
+      --danger-text: #ffb4b4;
+      --warn-bg: #3a3017;
+      --warn-text: #ffd98a;
+      --c-hidden: #3a3f4a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main { max-width: 980px; margin: 0 auto; padding: 32px 16px 64px; }
+  h1 { font-size: 1.6rem; margin: 0 0 4px; }
+  h2 { font-size: 1.15rem; margin: 0 0 12px; }
+  p.lead { margin: 0 0 24px; color: var(--muted); }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 20px;
+    margin-bottom: 20px;
+  }
+  .drop {
+    display: block;
+    border: 2px dashed var(--border);
+    border-radius: 10px;
+    padding: 28px 16px;
+    text-align: center;
+    cursor: pointer;
+    transition: border-color .15s, background .15s;
+  }
+  .drop:hover, .drop.dragover { border-color: var(--accent); }
+  .drop input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+  .drop strong { color: var(--accent); }
+  .drop small { display: block; color: var(--muted); margin-top: 6px; }
+  .file-name { margin-top: 12px; font-weight: 600; word-break: break-all; }
+  .actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 16px; }
+  button, .btn {
+    appearance: none;
+    border: 1px solid var(--accent);
+    background: var(--accent);
+    color: var(--accent-text);
+    border-radius: 8px;
+    padding: 9px 16px;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    text-decoration: none;
+  }
+  .btn.secondary { background: transparent; color: var(--accent); }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  .status { color: var(--muted); }
+  .spinner {
+    display: inline-block; width: 14px; height: 14px; margin-right: 6px; vertical-align: -2px;
+    border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%;
+    animation: spin .8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .alert { border-radius: 8px; padding: 10px 14px; margin-top: 14px; }
+  .alert.error { background: var(--danger-bg); color: var(--danger-text); }
+  .alert.warn { background: var(--warn-bg); color: var(--warn-text); }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+  .chip {
+    display: inline-flex; gap: 6px; align-items: center;
+    border: 1px solid var(--border); border-radius: 999px; padding: 4px 12px; font-size: .9rem;
+  }
+  .swatch { width: 12px; height: 12px; border-radius: 3px; flex: none; }
+  .filter { display: flex; gap: 8px; align-items: center; margin: 4px 0 12px; color: var(--muted); }
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: .92rem; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; white-space: nowrap; }
+  td.word { font-weight: 600; word-break: break-all; }
+  td .tag { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
+  tr.dim td { color: var(--muted); }
+  .muted { color: var(--muted); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Typo Checker PDF</h1>
+  <p class="lead">Unggah dokumen peraturan (PDF) untuk menandai kandidat typo. Hasilnya berupa PDF dengan
+    highlight dan keterangan di sisi kanan halaman, serta laporan CSV.</p>
+
+  <section class="card">
+    <label class="drop" id="drop">
+      <input type="file" id="file" accept="application/pdf,.pdf">
+      <strong>Pilih file PDF</strong> atau seret ke sini
+      <small>Maksimal <span id="max-mb">3</span> MB. File hanya diproses, tidak disimpan di server.</small>
+      <div class="file-name" id="file-name" hidden></div>
+    </label>
+    <div class="actions">
+      <button id="submit" disabled>Periksa</button>
+      <span class="status" id="status" aria-live="polite"></span>
+    </div>
+    <div class="alert error" id="error" role="alert" hidden></div>
+  </section>
+
+  <section class="card" id="result" hidden>
+    <h2 id="result-title">Hasil</h2>
+    <div class="chips" id="chips"></div>
+    <div class="alert warn" id="ocr-warning" hidden></div>
+    <div class="actions" style="margin: 0 0 18px">
+      <a class="btn" id="dl-pdf" download>Unduh PDF bertanda</a>
+      <a class="btn secondary" id="dl-csv" download>Unduh CSV kandidat</a>
+      <a class="btn secondary" id="dl-summary" download>Unduh CSV ringkasan</a>
+    </div>
+    <label class="filter">
+      <input type="checkbox" id="show-hidden">
+      Tampilkan juga kandidat yang tidak di-highlight (UNVERIFIED / noise OCR)
+    </label>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Hal.</th><th>Kata</th><th>Saran</th><th>Kategori</th><th>Keterangan</th></tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <p class="muted" id="empty" hidden>Tidak ada kandidat yang ditandai.</p>
+  </section>
+</main>
+
+<script>
+  const MAX_MB = 3; // samakan dengan TYPO_MAX_UPLOAD_MB di api/check.py
+  const CATEGORY_INFO = {
+    TYPO_HIGH: ["Typo (kuat)", "--c-high"],
+    TYPO_REVIEW: ["Typo (perlu dicek)", "--c-review"],
+    SPACING: ["Spasi/tanda hubung", "--c-spacing"],
+    HISTORICAL_SPELLING: ["Ejaan lama", "--c-historical"],
+    FOREIGN_TERM: ["Istilah asing", "--c-foreign"],
+    TECHNICAL_TERM: ["Istilah teknis", "--c-technical"],
+    ENCODING_ARTIFACT: ["Encoding rusak", "--c-encoding"],
+    OCR_REVIEW: ["OCR perlu dicek", "--c-ocr-review"],
+    OCR_ARTIFACT: ["Salah baca OCR", "--c-hidden"],
+    OCR_UNCERTAIN: ["OCR tidak yakin", "--c-hidden"],
+    UNVERIFIED: ["Tidak terkonfirmasi", "--c-hidden"],
+  };
+  const $ = (id) => document.getElementById(id);
+  const fileInput = $("file");
+  const drop = $("drop");
+  let selectedFile = null;
+  let lastResult = null;
+  const objectUrls = [];
+
+  $("max-mb").textContent = MAX_MB;
+
+  function categoryKey(row) {
+    return row.category === "TYPO" ? `TYPO_${row.status}` : row.category;
+  }
+
+  function swatch(key) {
+    const span = document.createElement("span");
+    span.className = "swatch";
+    span.style.background = `var(${(CATEGORY_INFO[key] || ["", "--c-hidden"])[1]})`;
+    return span;
+  }
+
+  function setFile(file) {
+    $("error").hidden = true;
+    if (!file) return;
+    if (!/\.pdf$/i.test(file.name) && file.type !== "application/pdf") {
+      return showError("Pilih file berformat PDF.");
+    }
+    if (file.size > MAX_MB * 1024 * 1024) {
+      return showError(`File ${(file.size / 1048576).toFixed(1)} MB melebihi batas ${MAX_MB} MB.`);
+    }
+    selectedFile = file;
+    $("file-name").textContent = `${file.name} (${(file.size / 1048576).toFixed(2)} MB)`;
+    $("file-name").hidden = false;
+    $("submit").disabled = false;
+  }
+
+  function showError(message) {
+    $("error").textContent = message;
+    $("error").hidden = false;
+  }
+
+  fileInput.addEventListener("change", () => setFile(fileInput.files[0]));
+  ["dragenter", "dragover"].forEach((type) => drop.addEventListener(type, (event) => {
+    event.preventDefault();
+    drop.classList.add("dragover");
+  }));
+  ["dragleave", "drop"].forEach((type) => drop.addEventListener(type, () => drop.classList.remove("dragover")));
+  drop.addEventListener("drop", (event) => {
+    event.preventDefault();
+    setFile(event.dataTransfer.files[0]);
+  });
+
+  $("submit").addEventListener("click", async () => {
+    if (!selectedFile) return;
+    $("error").hidden = true;
+    $("result").hidden = true;
+    $("submit").disabled = true;
+    const started = Date.now();
+    const tick = () => {
+      const seconds = Math.round((Date.now() - started) / 1000);
+      $("status").innerHTML = `<span class="spinner"></span>Memproses… ${seconds} dtk`;
+    };
+    tick();
+    const timer = setInterval(tick, 1000);
+    try {
+      const response = await fetch("/api/check", {
+        method: "POST",
+        headers: { "Content-Type": "application/pdf", "X-Filename": encodeURIComponent(selectedFile.name) },
+        body: selectedFile,
+      });
+      let payload;
+      try {
+        payload = await response.json();
+      } catch {
+        throw new Error(response.status === 413 || response.status === 504
+          ? `Server menolak/kehabisan waktu (HTTP ${response.status}). Coba file yang lebih kecil.`
+          : `Respons server tidak valid (HTTP ${response.status}).`);
+      }
+      if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
+      lastResult = payload;
+      renderResult(payload);
+      $("status").textContent = `Selesai dalam ${Math.round((Date.now() - started) / 1000)} dtk.`;
+    } catch (error) {
+      $("status").textContent = "";
+      showError(error.message || String(error));
+    } finally {
+      clearInterval(timer);
+      $("submit").disabled = false;
+    }
+  });
+
+  $("show-hidden").addEventListener("change", () => lastResult && renderRows(lastResult.rows));
+
+  function renderResult(result) {
+    $("result-title").textContent = `Hasil: ${result.file}`;
+    const counts = {};
+    for (const row of result.rows) {
+      const key = categoryKey(row);
+      counts[key] = (counts[key] || 0) + 1;
+    }
+    const chips = $("chips");
+    chips.replaceChildren();
+    for (const key of Object.keys(CATEGORY_INFO)) {
+      if (!counts[key]) continue;
+      const chip = document.createElement("span");
+      chip.className = "chip";
+      chip.append(swatch(key), `${CATEGORY_INFO[key][0]}: ${counts[key]}`);
+      chips.append(chip);
+    }
+    if (!result.rows.length) chips.textContent = "Tidak ada kandidat.";
+
+    const skipped = result.summary.pages_skipped || 0;
+    $("ocr-warning").hidden = !(skipped && !result.ocr_enabled);
+    $("ocr-warning").textContent = `${skipped} halaman tanpa text layer (hasil scan) dilewati karena OCR ` +
+      "tidak tersedia di server ini. Jalankan typo checker secara lokal untuk memeriksa halaman tersebut.";
+
+    objectUrls.splice(0).forEach((url) => URL.revokeObjectURL(url));
+    const stem = result.file.replace(/\.pdf$/i, "");
+    setDownload($("dl-pdf"), base64ToBlob(result.checked_pdf, "application/pdf"), `${stem}_checked.pdf`);
+    setDownload($("dl-csv"), csvBlob(result.rows), `${stem}_typos.csv`);
+    setDownload($("dl-summary"), csvBlob(result.summary_rows), `${stem}_summary.csv`);
+    renderRows(result.rows);
+    $("result").hidden = false;
+  }
+
+  function renderRows(rows) {
+    const showHidden = $("show-hidden").checked;
+    const tbody = $("rows");
+    tbody.replaceChildren();
+    const visible = rows.filter((row) => showHidden || row.highlighted);
+    for (const row of visible) {
+      const tr = document.createElement("tr");
+      if (!row.highlighted) tr.className = "dim";
+      const key = categoryKey(row);
+      const tag = document.createElement("span");
+      tag.className = "tag";
+      tag.append(swatch(key), (CATEGORY_INFO[key] || [row.category])[0]);
+      const detail = [row.detail, row.alternatives && `alternatif: ${String(row.alternatives).replaceAll("|", ", ")}`]
+        .filter(Boolean).join(" · ");
+      const cells = [row.page, row.original, row.suggestion || "—", tag, detail];
+      cells.forEach((value, index) => {
+        const td = document.createElement("td");
+        if (index === 1) td.className = "word";
+        td.append(value instanceof Node ? value : String(value));
+        tr.append(td);
+      });
+      tbody.append(tr);
+    }
+    $("empty").hidden = visible.length > 0;
+  }
+
+  function setDownload(link, blob, filename) {
+    const url = URL.createObjectURL(blob);
+    objectUrls.push(url);
+    link.href = url;
+    link.download = filename;
+  }
+
+  function base64ToBlob(base64, type) {
+    const bytes = Uint8Array.from(atob(base64), (ch) => ch.charCodeAt(0));
+    return new Blob([bytes], { type });
+  }
+
+  function csvBlob(rows) {
+    if (!rows.length) return new Blob(["﻿"], { type: "text/csv" });
+    const columns = Object.keys(rows[0]);
+    const escape = (value) => {
+      const text = value === null || value === undefined ? "" : String(value);
+      return /[",\n\r]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+    };
+    const lines = [columns.join(","), ...rows.map((row) => columns.map((c) => escape(row[c])).join(","))];
+    // BOM supaya Excel membaca UTF-8 dengan benar, sama seperti CSV dari CLI.
+    return new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+  }
+</script>
+</body>
+</html>

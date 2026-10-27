@@ -1,0 +1,15 @@
+# Technical/domain terms accepted without fuzzy typo marking.
+workflow
+deadline
+dashboard
+stakeholder
+roadmap
+dataset
+metadata
+pipeline
+backend
+frontend
+cloud
+server
+scanner
+parser
