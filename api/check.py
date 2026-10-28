@@ -7,7 +7,7 @@ Response JSON:
       "file": "<nama file>",
       "ocr_enabled": bool,
       "summary": {...}            # ringkasan dari process_pdf()
-      "rows": [...],              # isi <stem>_typos.csv + kolom "highlighted"
+      "rows": [...],              # isi <stem>_typos.csv (termasuk kolom "highlighted")
       "summary_rows": [...],      # isi <stem>_summary.csv
       "metadata": [...],          # isi <stem>_metadata.csv (judul, penetapan, pengundangan, LN/TLN)
       "checked_pdf": "<base64>"   # PDF dengan highlight + catatan margin
@@ -82,7 +82,6 @@ def _safe_filename(raw: str) -> str:
 def check_pdf(filename: str, data: bytes) -> dict:
     """Jalankan typo checker pada satu PDF (di folder sementara) dan kemas hasilnya."""
     dict_set, dict_list, categories, stemmer, ocr_enabled = _resources()
-    hidden = td.OCR_NOISE_CATEGORIES | {td.UNVERIFIED_CATEGORY}
     with tempfile.TemporaryDirectory() as tmp:
         tmp_dir = Path(tmp)
         pdf_path = tmp_dir / filename
@@ -94,7 +93,9 @@ def check_pdf(filename: str, data: bytes) -> dict:
         )
         stem = pdf_path.stem
         rows = td.pd.read_csv(output_dir / f"{stem}_typos.csv", encoding="utf-8-sig").fillna("")
-        rows["highlighted"] = ~rows["category"].isin(hidden)
+        # Kolom highlighted ditulis detektor (_is_highlighted), termasuk aturan V2:
+        # PROPER_NAME, istilah asing berulang, ejaan lama di dokumen berejaan lama.
+        rows["highlighted"] = rows["highlighted"].astype(str).eq("True")
         summary_rows = td.pd.read_csv(output_dir / f"{stem}_summary.csv", encoding="utf-8-sig").fillna("")
         # dtype=str: nomor seperti "0785" atau tanggal ISO tidak boleh diubah jadi angka.
         metadata = td.pd.read_csv(

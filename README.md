@@ -120,14 +120,37 @@ Menjalankan regression test (dari folder `typo_detector`):
 ```
 typo_detector/
 ├── api/check.py     # endpoint POST /api/check (Vercel Python Function) + server uji lokal
-├── public/index.html  # halaman upload: drag & drop, ringkasan, tabel mark, unduh PDF/CSV
+├── public/index.html  # upload, preview PDF hasil pemeriksaan, sidebar temuan, unduh PDF/CSV
 ├── vercel.json      # konfigurasi function (maxDuration, file yang ikut di-bundle)
-└── .vercelignore    # .venv, input/, output/, dst tidak ikut di-upload
+└── .vercelignore    # .venv, input/, output/, tmp/, eval/, dst tidak ikut di-upload
 ```
 
 `api/check.py` menerima isi PDF mentah (`Content-Type: application/pdf`, nama file di header
 `X-Filename`), menjalankan `process_pdf` di folder sementara, lalu mengembalikan JSON berisi
 ringkasan, baris CSV, dan PDF bertanda (base64). Tidak ada file yang disimpan.
+
+Alur halaman web (V2):
+
+1. Unggah PDF lalu klik **Periksa**.
+2. PDF hasil pemeriksaan langsung tampil sebagai **preview** (PDF.js 3.11.174 dari cdnjs),
+   lengkap dengan highlight, kotak metadata, dan catatan margin. Halaman dirender saat
+   di-scroll, jadi dokumen ratusan halaman tetap ringan. Toolbar berisi zoom (−, +, Lebar),
+   ringkasan HIGH/REVIEW/isu metadata, **Unduh PDF**, menu **CSV**, dan **File lain**.
+3. **Sidebar** di kiri (tombol *Temuan* untuk menyembunyikan/menampilkan; pilihan disimpan
+   di browser) memuat dua tab:
+   - **Temuan**: dikelompokkan per halaman, dengan pencarian, filter kategori, dan opsi
+     "tampilkan juga yang tidak di-highlight";
+   - **Metadata**: isu (tidak konsisten / tidak ditemukan) ditampilkan paling atas.
+
+   Klik temuan untuk melompat ke halamannya; kotak di posisi kata akan berkedip. Arah
+   sebaliknya juga bisa: klik kotak di preview akan memilih temuan di sidebar, dan hover
+   menampilkan keterangannya.
+4. Kalau PDF.js gagal dimuat (mis. tanpa internet), preview memakai viewer PDF bawaan
+   browser, dan klik temuan membuka halamannya.
+
+Posisi kotak memakai koordinat yang sama dengan CSV (`x0..y1`, titik asal kiri-atas, satuan
+point). Pelebaran halaman untuk catatan margin hanya menggeser tepi kanan, sehingga
+koordinat tidak perlu dikonversi.
 
 ### Uji lokal
 
@@ -423,7 +446,8 @@ Tambahan lain:
   Untuk dokumen pra-EYD (<1972), aturan `j` → `y` berlaku umum, tetapi hanya menerima
   entri dictionary utuh (supaya typo `mejadi` tidak dianggap ejaan lama `meyadi`).
 - **Saran alternatif.** Kolom `alternatives` di CSV berisi kandidat saran lain (≥ review
-  threshold), dan kolom `detail` berisi alasan klasifikasi.
+  threshold), dan kolom `detail` berisi alasan klasifikasi. Kolom `highlighted` (V2)
+  menunjukkan apakah kandidat ditandai di PDF atau hanya dicatat di CSV.
 - **Ringkasan per pola.** `<stem>_summary.csv` menggabungkan token identik (kategori, status,
   dan saran yang sama) menjadi satu baris berisi jumlah dan daftar halaman.
 - **Catatan margin.** Halaman yang punya highlight diperlebar 190 pt ke kanan. Setiap highlight

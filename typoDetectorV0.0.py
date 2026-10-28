@@ -2013,11 +2013,12 @@ def add_margin_notes(
             annot.update()
 
 
-def export_csv(candidates: list, output_path: Path) -> None:
-    """Ekspor kandidat typo ke CSV dengan urutan kolom sesuai spec."""
+def export_csv(candidates: list, output_path: Path, show_ocr_noise: bool = False) -> None:
+    """Ekspor kandidat typo ke CSV dengan urutan kolom sesuai spec, plus kolom highlighted."""
     rows = []
     for c in candidates:
         d = asdict(c)
+        d["highlighted"] = _is_highlighted(c, show_ocr_noise)
         d.pop("bboxes")
         x0, y0, x1, y1 = d.pop("bbox")
         d["x0"], d["y0"], d["x1"], d["y1"] = x0, y0, x1, y1
@@ -2041,6 +2042,7 @@ def export_csv(candidates: list, output_path: Path) -> None:
         "ocr_confidence",
         "alternatives",
         "detail",
+        "highlighted",
     ]
     df = pd.DataFrame(rows, columns=columns)
     # utf-8-sig (dengan BOM) supaya Excel di Windows membaca karakter non-ASCII
@@ -3198,7 +3200,7 @@ def process_pdf(
     doc.save(checked_pdf_path)
     doc.close()
 
-    export_csv(all_candidates, csv_path)
+    export_csv(all_candidates, csv_path, SHOW_OCR_NOISE)
     export_summary_csv(all_candidates, summary_path, SHOW_OCR_NOISE)
     if DETECT_METADATA:
         export_metadata_csv(metadata_fields, metadata_path)

@@ -4,14 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Typo Checker PDF</title>
+<link rel="icon" href="data:,">
 <style>
   :root {
     --bg: #f6f7f9;
     --surface: #ffffff;
+    --surface-2: #f0f2f5;
+    --viewer-bg: #e4e7ec;
     --text: #1d2330;
     --muted: #5d6676;
     --border: #d9dde4;
     --accent: #2457c5;
+    --accent-soft: #e6edfb;
     --accent-text: #ffffff;
     --danger-bg: #fdecec;
     --danger-text: #9b1c1c;
@@ -30,15 +34,21 @@
     --c-meta-penetapan: #a6661a;
     --c-meta-pengundangan: #263399;
     --c-meta-missing: #595959;
+    --focus: #2457c5;
+    --sidebar-width: 360px;
+    --toolbar-height: 56px;
   }
   @media (prefers-color-scheme: dark) {
     :root {
       --bg: #14171d;
       --surface: #1d2129;
+      --surface-2: #252a34;
+      --viewer-bg: #0f1216;
       --text: #e7eaf0;
       --muted: #a0a8b6;
       --border: #343a46;
       --accent: #6f9bff;
+      --accent-soft: #24304a;
       --accent-text: #0d1220;
       --danger-bg: #3b1d1d;
       --danger-text: #ffb4b4;
@@ -49,36 +59,42 @@
       --c-meta-penetapan: #d29a55;
       --c-meta-pengundangan: #7d8be0;
       --c-meta-missing: #9aa0aa;
+      --focus: #8fb2ff;
     }
   }
   * { box-sizing: border-box; }
+  html, body { height: 100%; }
   body {
     margin: 0;
     background: var(--bg);
     color: var(--text);
     font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   }
-  main { max-width: 980px; margin: 0 auto; padding: 32px 16px 64px; }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  [hidden] { display: none !important; }
+  .muted { color: var(--muted); }
+
+  /* ---------- Tampilan upload ---------- */
+  #upload-view { max-width: 760px; margin: 0 auto; padding: 48px 16px 64px; }
   h1 { font-size: 1.6rem; margin: 0 0 4px; }
-  h2 { font-size: 1.15rem; margin: 0 0 12px; }
   p.lead { margin: 0 0 24px; color: var(--muted); }
   .card {
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: 12px;
     padding: 20px;
-    margin-bottom: 20px;
   }
   .drop {
+    position: relative;
     display: block;
     border: 2px dashed var(--border);
     border-radius: 10px;
-    padding: 28px 16px;
+    padding: 32px 16px;
     text-align: center;
     cursor: pointer;
     transition: border-color .15s, background .15s;
   }
-  .drop:hover, .drop.dragover { border-color: var(--accent); }
+  .drop:hover, .drop.dragover { border-color: var(--accent); background: var(--accent-soft); }
   .drop input { position: absolute; width: 1px; height: 1px; opacity: 0; }
   .drop strong { color: var(--accent); }
   .drop small { display: block; color: var(--muted); margin-top: 6px; }
@@ -86,18 +102,30 @@
   .actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 16px; }
   button, .btn {
     appearance: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     border: 1px solid var(--accent);
     background: var(--accent);
     color: var(--accent-text);
     border-radius: 8px;
-    padding: 9px 16px;
+    padding: 7px 14px;
     font: inherit;
+    font-size: .92rem;
     font-weight: 600;
     cursor: pointer;
     text-decoration: none;
+    white-space: nowrap;
   }
-  .btn.secondary { background: transparent; color: var(--accent); }
+  .btn.secondary, button.secondary { background: transparent; color: var(--accent); }
   button:disabled { opacity: .5; cursor: not-allowed; }
+  .icon-btn {
+    background: transparent;
+    color: var(--text);
+    border-color: var(--border);
+    padding: 6px 9px;
+  }
+  .icon-btn svg { width: 18px; height: 18px; }
   .status { color: var(--muted); }
   .spinner {
     display: inline-block; width: 14px; height: 14px; margin-right: 6px; vertical-align: -2px;
@@ -105,39 +133,171 @@
     animation: spin .8s linear infinite;
   }
   @keyframes spin { to { transform: rotate(360deg); } }
-  .alert { border-radius: 8px; padding: 10px 14px; margin-top: 14px; }
+  .alert { border-radius: 8px; padding: 10px 14px; margin-top: 14px; font-size: .9rem; }
   .alert.error { background: var(--danger-bg); color: var(--danger-text); }
   .alert.warn { background: var(--warn-bg); color: var(--warn-text); }
-  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
-  .chip {
-    display: inline-flex; gap: 6px; align-items: center;
-    border: 1px solid var(--border); border-radius: 999px; padding: 4px 12px; font-size: .9rem;
+
+  /* ---------- Workspace hasil ---------- */
+  #app { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
+  .toolbar {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: var(--toolbar-height);
+    padding: 8px 12px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
   }
-  .swatch { width: 12px; height: 12px; border-radius: 3px; flex: none; }
-  .filter { display: flex; gap: 8px; align-items: center; margin: 4px 0 12px; color: var(--muted); }
-  .table-wrap { overflow-x: auto; }
-  table { width: 100%; border-collapse: collapse; font-size: .92rem; }
-  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
-  th { color: var(--muted); font-weight: 600; white-space: nowrap; }
-  td.word { font-weight: 600; word-break: break-all; }
-  td .tag { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
-  tr.dim td { color: var(--muted); }
-  tr.issue-high td { background: var(--danger-bg); color: var(--danger-text); }
-  tr.issue-review td { background: var(--warn-bg); color: var(--warn-text); }
+  .doc-title { min-width: 0; flex: 1 1 auto; display: flex; flex-direction: column; line-height: 1.25; }
+  .doc-title strong { font-size: .95rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .doc-title span { font-size: .8rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .stats { display: flex; gap: 6px; flex: none; }
+  .stat {
+    display: inline-flex; align-items: center; gap: 5px;
+    border: 1px solid var(--border); border-radius: 999px; padding: 2px 10px; font-size: .82rem;
+    background: var(--surface);
+    color: var(--text);
+    font-weight: 500;
+  }
+  .stat b { font-variant-numeric: tabular-nums; }
+  .zoom { display: flex; align-items: center; gap: 4px; flex: none; }
+  .zoom output { min-width: 48px; text-align: center; font-size: .85rem; font-variant-numeric: tabular-nums; }
+  .menu { position: relative; flex: none; }
+  .menu summary { list-style: none; }
+  .menu summary::-webkit-details-marker { display: none; }
+  .menu-list {
+    position: absolute; right: 0; top: calc(100% + 6px); z-index: 30;
+    min-width: 220px; padding: 6px;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .14);
+  }
+  .menu-list a {
+    display: block; padding: 8px 10px; border-radius: 6px;
+    color: var(--text); text-decoration: none; font-size: .9rem;
+  }
+  .menu-list a:hover, .menu-list a:focus-visible { background: var(--accent-soft); }
+
+  .workspace { flex: 1 1 auto; display: flex; min-height: 0; position: relative; }
+  #sidebar {
+    flex: none;
+    width: var(--sidebar-width);
+    display: flex;
+    flex-direction: column;
+    background: var(--surface);
+    border-right: 1px solid var(--border);
+    min-height: 0;
+  }
+  #app.sidebar-collapsed #sidebar { display: none; }
+  .tabs { display: flex; border-bottom: 1px solid var(--border); flex: none; }
+  .tabs button {
+    flex: 1; border: 0; border-bottom: 2px solid transparent; border-radius: 0;
+    background: transparent; color: var(--muted); padding: 10px 8px; justify-content: center;
+  }
+  .tabs button[aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); }
+  .panel { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
+  .panel-head { flex: none; padding: 10px 12px 8px; border-bottom: 1px solid var(--border); }
+  .search {
+    width: 100%; padding: 7px 10px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font: inherit; font-size: .9rem;
+  }
+  .filter-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 6px; }
+  .filter-chip {
+    border: 1px solid var(--border); background: var(--surface); color: var(--text);
+    border-radius: 999px; padding: 2px 9px; font-size: .78rem; font-weight: 500;
+  }
+  .filter-chip[aria-pressed="false"] { opacity: .45; }
+  .toggle { display: flex; gap: 6px; align-items: center; font-size: .82rem; color: var(--muted); }
+  .list { flex: 1 1 auto; overflow-y: auto; margin: 0; padding: 0 0 24px; list-style: none; }
+  .group-head {
+    position: sticky; top: 0; z-index: 1;
+    padding: 6px 12px; font-size: .78rem; font-weight: 600; color: var(--muted);
+    background: var(--surface-2); border-bottom: 1px solid var(--border);
+  }
+  .item {
+    display: flex; gap: 10px; width: 100%; text-align: left; align-items: flex-start;
+    border: 0; border-bottom: 1px solid var(--border); border-radius: 0;
+    background: transparent; color: var(--text); padding: 9px 12px; font-weight: 400; white-space: normal;
+  }
+  .item:hover { background: var(--surface-2); }
+  .item[aria-current="true"] { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+  .item.dim { color: var(--muted); }
+  .item:disabled { cursor: default; opacity: 1; }
+  .item-body { min-width: 0; flex: 1; }
+  .item-main { font-size: .9rem; word-break: break-word; }
+  .item-main b { font-weight: 650; }
+  .item-main.clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .item-sub { font-size: .78rem; color: var(--muted); }
+  .item-detail { font-size: .78rem; color: var(--muted); margin-top: 2px; word-break: break-word; }
+  .swatch { width: 12px; height: 12px; border-radius: 3px; flex: none; margin-top: 4px; }
   .swatch.box { background: transparent !important; border: 2px solid; }
-  h3 { font-size: 1rem; margin: 0 0 10px; }
-  .meta-block { margin-bottom: 24px; }
-  .muted { color: var(--muted); }
-  [hidden] { display: none !important; }
+  .badge {
+    display: inline-block; font-size: .7rem; font-weight: 650; border-radius: 4px; padding: 0 5px; margin-left: 4px;
+  }
+  .badge.high { background: var(--danger-bg); color: var(--danger-text); }
+  .badge.review { background: var(--warn-bg); color: var(--warn-text); }
+  .empty { padding: 16px 12px; color: var(--muted); font-size: .9rem; }
+
+  #viewer {
+    flex: 1 1 auto; min-width: 0; overflow: auto; position: relative;
+    background: var(--viewer-bg);
+  }
+  #pages { padding: 20px 24px 40px; display: flex; flex-direction: column; align-items: center; gap: 16px; width: max-content; min-width: 100%; }
+  .page {
+    position: relative; flex: none;
+    background: #fff;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, .18), 0 4px 14px rgba(0, 0, 0, .08);
+  }
+  .page canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .page-label {
+    position: absolute; left: -2px; top: -18px; font-size: .72rem; color: var(--muted);
+  }
+  .mark {
+    position: absolute; z-index: 2; border-radius: 2px; cursor: pointer;
+    border: 1.5px solid transparent;
+  }
+  .mark:hover { border-color: rgba(36, 87, 197, .7); background: rgba(36, 87, 197, .08); }
+  .mark.active { border-color: #2457c5; animation: pulse 1.6s ease-out 2; }
+  @keyframes pulse {
+    0% { box-shadow: 0 0 0 0 rgba(36, 87, 197, .55); }
+    100% { box-shadow: 0 0 0 12px rgba(36, 87, 197, 0); }
+  }
+  .viewer-status {
+    position: sticky; top: 12px; margin: 12px auto 0; width: max-content; z-index: 5;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 999px; padding: 4px 14px; font-size: .85rem;
+  }
+  #fallback-frame { width: 100%; height: 100%; border: 0; display: block; }
+  .tooltip {
+    position: fixed; z-index: 50; max-width: 340px; pointer-events: none;
+    background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 8px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .18); padding: 8px 10px; font-size: .82rem;
+  }
+
+  @media (max-width: 900px) {
+    .stats, .zoom output { display: none; }
+  }
+  @media (max-width: 760px) {
+    #sidebar {
+      position: absolute; z-index: 20; top: 0; bottom: 0; left: 0;
+      width: min(var(--sidebar-width), 88vw);
+      box-shadow: 4px 0 18px rgba(0, 0, 0, .2);
+    }
+    .toolbar { gap: 6px; padding: 6px 8px; }
+    .btn-label { display: none; }
+    #pages { padding: 16px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .mark.active { animation: none; }
+  }
 </style>
 </head>
 <body>
-<main>
+
+<div id="upload-view">
   <h1>Typo Checker PDF</h1>
   <p class="lead">Unggah dokumen peraturan (PDF) untuk menandai kandidat typo dan metadata peraturan (judul,
-    penetapan, pengundangan, LN/TLN). Hasilnya berupa PDF dengan highlight, kotak metadata, dan keterangan di
-    sisi kanan halaman, serta laporan CSV.</p>
-
+    penetapan, pengundangan, LN/TLN). Hasilnya langsung ditampilkan sebagai preview, lengkap dengan daftar temuan
+    yang bisa diklik.</p>
   <section class="card">
     <label class="drop" id="drop">
       <input type="file" id="file" accept="application/pdf,.pdf">
@@ -151,47 +311,73 @@
     </div>
     <div class="alert error" id="error" role="alert" hidden></div>
   </section>
+</div>
 
-  <section class="card" id="result" hidden>
-    <h2 id="result-title">Hasil</h2>
-    <div class="chips" id="chips"></div>
-    <div class="alert warn" id="ocr-warning" hidden></div>
-    <div class="actions" style="margin: 0 0 18px">
-      <a class="btn" id="dl-pdf" download>Unduh PDF bertanda</a>
-      <a class="btn secondary" id="dl-csv" download>Unduh CSV kandidat</a>
-      <a class="btn secondary" id="dl-summary" download>Unduh CSV ringkasan</a>
-      <a class="btn secondary" id="dl-metadata" download>Unduh CSV metadata</a>
+<div id="app" hidden>
+  <header class="toolbar">
+    <button class="icon-btn" id="toggle-sidebar" aria-controls="sidebar" aria-expanded="true" title="Tampilkan/sembunyikan daftar temuan">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+      <span class="btn-label">Temuan</span>
+    </button>
+    <div class="doc-title">
+      <strong id="doc-name"></strong>
+      <span id="doc-sub"></span>
     </div>
-    <div class="meta-block" id="meta-block" hidden>
-      <h3>Metadata peraturan</h3>
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr><th>Grup</th><th>Field</th><th>Nilai</th><th>Hal.</th><th>Keterangan</th></tr>
-          </thead>
-          <tbody id="meta-rows"></tbody>
-        </table>
+    <div class="stats" id="stats"></div>
+    <div class="zoom" role="group" aria-label="Zoom">
+      <button class="icon-btn" id="zoom-out" title="Perkecil" aria-label="Perkecil">−</button>
+      <output id="zoom-level">100%</output>
+      <button class="icon-btn" id="zoom-in" title="Perbesar" aria-label="Perbesar">+</button>
+      <button class="icon-btn" id="zoom-fit" title="Sesuaikan lebar">Lebar</button>
+    </div>
+    <a class="btn" id="dl-pdf" download title="Unduh PDF hasil pemeriksaan">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14"/></svg>
+      <span class="btn-label">Unduh PDF</span>
+    </a>
+    <details class="menu" id="csv-menu">
+      <summary class="btn secondary">CSV ▾</summary>
+      <div class="menu-list">
+        <a id="dl-csv" download>Kandidat kata (_typos.csv)</a>
+        <a id="dl-summary" download>Ringkasan per pola (_summary.csv)</a>
+        <a id="dl-metadata" download>Metadata peraturan (_metadata.csv)</a>
       </div>
-    </div>
-    <h3>Kandidat kata</h3>
-    <label class="filter">
-      <input type="checkbox" id="show-hidden">
-      Tampilkan juga kandidat yang tidak di-highlight (UNVERIFIED / noise OCR)
-    </label>
-    <div class="table-wrap">
-      <table>
-        <thead>
-          <tr><th>Hal.</th><th>Kata</th><th>Saran</th><th>Kategori</th><th>Keterangan</th></tr>
-        </thead>
-        <tbody id="rows"></tbody>
-      </table>
-    </div>
-    <p class="muted" id="empty" hidden>Tidak ada kandidat yang ditandai.</p>
-  </section>
-</main>
+    </details>
+    <button class="secondary" id="new-file" title="Periksa file lain">File lain</button>
+  </header>
 
+  <div class="workspace">
+    <aside id="sidebar" aria-label="Daftar temuan">
+      <div class="tabs" role="tablist">
+        <button role="tab" id="tab-findings" aria-selected="true" aria-controls="panel-findings">Temuan <span id="count-findings"></span></button>
+        <button role="tab" id="tab-meta" aria-selected="false" aria-controls="panel-meta">Metadata <span id="count-meta"></span></button>
+      </div>
+      <section class="panel" id="panel-findings" role="tabpanel" aria-labelledby="tab-findings">
+        <div class="panel-head">
+          <input class="search" id="search" type="search" placeholder="Cari kata, saran, atau keterangan" aria-label="Cari temuan">
+          <div class="filter-chips" id="filter-chips"></div>
+          <label class="toggle"><input type="checkbox" id="show-hidden"> Tampilkan juga yang tidak di-highlight</label>
+          <div class="alert warn" id="ocr-warning" hidden></div>
+        </div>
+        <ol class="list" id="finding-list"></ol>
+      </section>
+      <section class="panel" id="panel-meta" role="tabpanel" aria-labelledby="tab-meta" hidden>
+        <ol class="list" id="meta-list"></ol>
+      </section>
+    </aside>
+
+    <main id="viewer" tabindex="0" aria-label="Preview PDF hasil pemeriksaan">
+      <div class="viewer-status" id="viewer-status" hidden></div>
+      <div id="pages"></div>
+    </main>
+  </div>
+</div>
+
+<div class="tooltip" id="tooltip" hidden></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script>
   const MAX_MB = 3; // samakan dengan TYPO_MAX_UPLOAD_MB di api/check.py
+  const PDFJS_WORKER = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
   const CATEGORY_INFO = {
     TYPO_HIGH: ["Typo (kuat)", "--c-high"],
     TYPO_REVIEW: ["Typo (perlu dicek)", "--c-review"],
@@ -214,6 +400,10 @@
     METADATA_MISMATCH: ["Tidak konsisten", "--c-high"],
     METADATA_MISSING: ["Tidak ditemukan", "--c-meta-missing"],
   };
+  const ZOOM_STEPS = [0.5, 0.67, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+  const MAX_RENDERED_PAGES = 24; // canvas di luar jangkauan dibuang supaya PDF panjang tetap ringan
+  const SIDEBAR_KEY = "typo-checker.sidebar";
+
   const $ = (id) => document.getElementById(id);
   const fileInput = $("file");
   const drop = $("drop");
@@ -221,8 +411,23 @@
   let lastResult = null;
   const objectUrls = [];
 
+  // Status viewer
+  const viewer = { doc: null, pages: [], scale: 1, fitWidth: true, observer: null, rendered: new Set(), fallbackUrl: null };
+  let items = [];           // temuan kata
+  let metaItems = [];       // field metadata
+  let activeId = null;
+  const activeCategories = new Set();
+
   $("max-mb").textContent = MAX_MB;
 
+  function storageGet(key) {
+    try { return localStorage.getItem(key); } catch { return null; }
+  }
+  function storageSet(key, value) {
+    try { localStorage.setItem(key, value); } catch { /* mode privat: abaikan */ }
+  }
+
+  // ---------------------------------------------------------------- upload
   function categoryKey(row) {
     return row.category === "TYPO" ? `TYPO_${row.status}` : row.category;
   }
@@ -231,6 +436,13 @@
     const span = document.createElement("span");
     span.className = "swatch";
     span.style.background = `var(${(CATEGORY_INFO[key] || ["", "--c-hidden"])[1]})`;
+    return span;
+  }
+
+  function metadataSwatch(category) {
+    const span = document.createElement("span");
+    span.className = "swatch box";
+    span.style.borderColor = `var(${(METADATA_INFO[category] || ["", "--c-hidden"])[1]})`;
     return span;
   }
 
@@ -268,7 +480,6 @@
   $("submit").addEventListener("click", async () => {
     if (!selectedFile) return;
     $("error").hidden = true;
-    $("result").hidden = true;
     $("submit").disabled = true;
     const started = Date.now();
     const tick = () => {
@@ -293,8 +504,8 @@
       }
       if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
       lastResult = payload;
-      renderResult(payload);
       $("status").textContent = `Selesai dalam ${Math.round((Date.now() - started) / 1000)} dtk.`;
+      await showResult(payload);
     } catch (error) {
       $("status").textContent = "";
       showError(error.message || String(error));
@@ -304,116 +515,585 @@
     }
   });
 
-  $("show-hidden").addEventListener("change", () => lastResult && renderRows(lastResult.rows));
+  $("new-file").addEventListener("click", () => {
+    closeViewer();
+    $("app").hidden = true;
+    $("upload-view").hidden = false;
+    $("status").textContent = "";
+    document.title = "Typo Checker PDF";
+  });
 
-  function renderResult(result) {
-    $("result-title").textContent = `Hasil: ${result.file}`;
-    const counts = {};
-    for (const row of result.rows) {
-      const key = categoryKey(row);
-      counts[key] = (counts[key] || 0) + 1;
-    }
-    const chips = $("chips");
-    chips.replaceChildren();
-    for (const key of Object.keys(CATEGORY_INFO)) {
-      if (!counts[key]) continue;
-      const chip = document.createElement("span");
-      chip.className = "chip";
-      chip.append(swatch(key), `${CATEGORY_INFO[key][0]}: ${counts[key]}`);
-      chips.append(chip);
-    }
-    if (!result.rows.length) chips.textContent = "Tidak ada kandidat.";
+  // ---------------------------------------------------------------- hasil
+  async function showResult(result) {
+    const stem = result.file.replace(/\.pdf$/i, "");
+    const pdfBytes = Uint8Array.from(atob(result.checked_pdf), (ch) => ch.charCodeAt(0));
+
+    objectUrls.splice(0).forEach((url) => URL.revokeObjectURL(url));
+    const pdfUrl = setDownload($("dl-pdf"), new Blob([pdfBytes], { type: "application/pdf" }), `${stem}_checked.pdf`);
+    setDownload($("dl-csv"), csvBlob(result.rows), `${stem}_typos.csv`);
+    setDownload($("dl-summary"), csvBlob(result.summary_rows), `${stem}_summary.csv`);
+    const metadata = result.metadata || [];
+    $("dl-metadata").hidden = !metadata.length;
+    if (metadata.length) setDownload($("dl-metadata"), csvBlob(metadata), `${stem}_metadata.csv`);
+
+    $("doc-name").textContent = result.file;
+    document.title = `${result.file} · Typo Checker PDF`;
+    buildItems(result);
+    renderStats(result);
 
     const skipped = result.summary.pages_skipped || 0;
     $("ocr-warning").hidden = !(skipped && !result.ocr_enabled);
     $("ocr-warning").textContent = `${skipped} halaman tanpa text layer (hasil scan) dilewati karena OCR ` +
       "tidak tersedia di server ini. Jalankan typo checker secara lokal untuk memeriksa halaman tersebut.";
 
-    objectUrls.splice(0).forEach((url) => URL.revokeObjectURL(url));
-    const stem = result.file.replace(/\.pdf$/i, "");
-    setDownload($("dl-pdf"), base64ToBlob(result.checked_pdf, "application/pdf"), `${stem}_checked.pdf`);
-    setDownload($("dl-csv"), csvBlob(result.rows), `${stem}_typos.csv`);
-    setDownload($("dl-summary"), csvBlob(result.summary_rows), `${stem}_summary.csv`);
-    const metadata = result.metadata || [];
-    $("dl-metadata").hidden = !metadata.length;
-    if (metadata.length) setDownload($("dl-metadata"), csvBlob(metadata), `${stem}_metadata.csv`);
-    renderMetadata(metadata);
-    renderRows(result.rows);
-    $("result").hidden = false;
+    activeCategories.clear();
+    Object.keys(CATEGORY_INFO).forEach((key) => activeCategories.add(key));
+    $("search").value = "";
+    renderFilterChips();
+    renderFindingList();
+    renderMetaList();
+    selectTab("findings");
+
+    $("upload-view").hidden = true;
+    $("app").hidden = false;
+    applySidebarState(storageGet(SIDEBAR_KEY) !== "closed" && window.innerWidth > 760);
+    await openViewer(pdfBytes, pdfUrl);
   }
 
-  function metadataSwatch(category) {
-    const span = document.createElement("span");
-    span.className = "swatch box";
-    span.style.borderColor = `var(${(METADATA_INFO[category] || ["", "--c-hidden"])[1]})`;
-    return span;
+  function buildItems(result) {
+    items = result.rows.map((row, index) => ({
+      id: `w${index}`,
+      kind: "word",
+      page: Number(row.page) || 0,
+      rect: [row.x0, row.y0, row.x1, row.y1].map(Number),
+      key: categoryKey(row),
+      row,
+      highlighted: row.highlighted === true || row.highlighted === "True",
+    }));
+    metaItems = (result.metadata || []).map((field, index) => ({
+      id: `m${index}`,
+      kind: "meta",
+      page: Number(field.page) || 0,
+      rect: [field.x0, field.y0, field.x1, field.y1].map((value) => (value === "" ? NaN : Number(value))),
+      field,
+    }));
   }
 
-  function renderMetadata(fields) {
-    const tbody = $("meta-rows");
-    tbody.replaceChildren();
-    for (const field of fields) {
-      const tr = document.createElement("tr");
-      if (field.category === "METADATA_MISMATCH") tr.className = "issue-high";
-      else if (field.category === "METADATA_MISSING") tr.className = field.status === "REVIEW" ? "issue-review" : "dim";
-      const tag = document.createElement("span");
-      tag.className = "tag";
-      const group = field.group.charAt(0) + field.group.slice(1).toLowerCase();
-      tag.append(metadataSwatch(field.category), group);
-      let value = field.value || "—";
-      if (field.category === "METADATA_MISMATCH" && field.normalized) value = `${field.value} → ${field.normalized}`;
-      else if (field.normalized && field.normalized !== field.value) value = `${field.value} (${field.normalized})`;
-      const detail = field.category === "METADATA_MISMATCH" || field.category === "METADATA_MISSING"
-        ? `${(METADATA_INFO[field.category] || [field.category])[0]}${field.detail ? ": " + field.detail : ""}`
-        : field.detail;
-      const cells = [tag, field.label, value, field.page && field.page !== "0" ? field.page : "—", detail || ""];
-      cells.forEach((cell, index) => {
-        const td = document.createElement("td");
-        if (index === 2) td.className = "word";
-        td.append(cell instanceof Node ? cell : String(cell));
-        tr.append(td);
-      });
-      tbody.append(tr);
-    }
-    $("meta-block").hidden = !fields.length;
+  function renderStats(result) {
+    const shown = items.filter((item) => item.highlighted);
+    const high = shown.filter((item) => item.row.status === "HIGH").length;
+    const review = shown.filter((item) => item.row.status === "REVIEW").length;
+    const metaIssues = metaItems.filter((item) => item.field.category === "METADATA_MISMATCH"
+      || (item.field.category === "METADATA_MISSING" && item.field.status === "REVIEW")).length;
+    const stats = $("stats");
+    stats.replaceChildren();
+    const add = (label, count, variable) => {
+      const span = document.createElement("span");
+      span.className = "stat";
+      const dot = document.createElement("span");
+      dot.className = "swatch";
+      dot.style.margin = "0";
+      dot.style.background = `var(${variable})`;
+      const value = document.createElement("b");
+      value.textContent = count;
+      span.append(dot, label, value);
+      stats.append(span);
+    };
+    add("HIGH", high, "--c-high");
+    add("REVIEW", review, "--c-review");
+    add("Metadata", metaIssues, "--c-meta-missing");
+    const pages = result.summary.pages_skipped ? `, ${result.summary.pages_skipped} halaman dilewati` : "";
+    $("doc-sub").textContent = `${shown.length} temuan ditandai${pages}`;
   }
 
-  function renderRows(rows) {
+  // ---------------------------------------------------------------- sidebar
+  function applySidebarState(open) {
+    $("app").classList.toggle("sidebar-collapsed", !open);
+    $("toggle-sidebar").setAttribute("aria-expanded", String(open));
+  }
+
+  $("toggle-sidebar").addEventListener("click", () => {
+    const open = $("app").classList.contains("sidebar-collapsed");
+    applySidebarState(open);
+    storageSet(SIDEBAR_KEY, open ? "open" : "closed");
+    if (viewer.fitWidth) requestAnimationFrame(() => setScale(fitScale(), true));
+  });
+
+  function selectTab(name) {
+    const findings = name === "findings";
+    $("tab-findings").setAttribute("aria-selected", String(findings));
+    $("tab-meta").setAttribute("aria-selected", String(!findings));
+    $("panel-findings").hidden = !findings;
+    $("panel-meta").hidden = findings;
+  }
+  $("tab-findings").addEventListener("click", () => selectTab("findings"));
+  $("tab-meta").addEventListener("click", () => selectTab("meta"));
+
+  function renderFilterChips() {
     const showHidden = $("show-hidden").checked;
-    const tbody = $("rows");
-    tbody.replaceChildren();
-    const visible = rows.filter((row) => showHidden || row.highlighted);
-    for (const row of visible) {
-      const tr = document.createElement("tr");
-      if (!row.highlighted) tr.className = "dim";
-      const key = categoryKey(row);
-      const tag = document.createElement("span");
-      tag.className = "tag";
-      tag.append(swatch(key), (CATEGORY_INFO[key] || [row.category])[0]);
+    const counts = {};
+    for (const item of items) {
+      if (!showHidden && !item.highlighted) continue;
+      counts[item.key] = (counts[item.key] || 0) + 1;
+    }
+    const container = $("filter-chips");
+    container.replaceChildren();
+    for (const key of Object.keys(CATEGORY_INFO)) {
+      if (!counts[key]) continue;
+      const chip = document.createElement("button");
+      chip.className = "filter-chip";
+      chip.type = "button";
+      chip.setAttribute("aria-pressed", String(activeCategories.has(key)));
+      chip.title = "Klik untuk menampilkan/menyembunyikan kategori ini";
+      const dot = swatch(key);
+      dot.style.margin = "0";
+      chip.style.display = "inline-flex";
+      chip.style.gap = "5px";
+      chip.style.alignItems = "center";
+      chip.append(dot, `${CATEGORY_INFO[key][0]} ${counts[key]}`);
+      chip.addEventListener("click", () => {
+        if (activeCategories.has(key)) activeCategories.delete(key);
+        else activeCategories.add(key);
+        chip.setAttribute("aria-pressed", String(activeCategories.has(key)));
+        renderFindingList();
+      });
+      container.append(chip);
+    }
+  }
+
+  function visibleItems() {
+    const showHidden = $("show-hidden").checked;
+    const query = $("search").value.trim().toLowerCase();
+    return items.filter((item) => {
+      if (!showHidden && !item.highlighted) return false;
+      if (!activeCategories.has(item.key)) return false;
+      if (!query) return true;
+      const row = item.row;
+      return [row.original, row.suggestion, row.detail, row.context]
+        .some((text) => String(text || "").toLowerCase().includes(query));
+    });
+  }
+
+  function itemLabel(item) {
+    return (CATEGORY_INFO[item.key] || [item.row.category])[0];
+  }
+
+  function renderFindingList() {
+    const list = $("finding-list");
+    list.replaceChildren();
+    const shown = visibleItems();
+    $("count-findings").textContent = `(${shown.length})`;
+    let currentPage = null;
+    for (const item of shown) {
+      if (item.page !== currentPage) {
+        currentPage = item.page;
+        const head = document.createElement("li");
+        head.className = "group-head";
+        head.textContent = `Halaman ${item.page}`;
+        list.append(head);
+      }
+      const row = item.row;
+      const li = document.createElement("li");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = `item${item.highlighted ? "" : " dim"}`;
+      button.dataset.id = item.id;
+      if (item.id === activeId) button.setAttribute("aria-current", "true");
+      const body = document.createElement("div");
+      body.className = "item-body";
+      const main = document.createElement("div");
+      main.className = "item-main";
+      const word = document.createElement("b");
+      word.textContent = row.original;
+      main.append(word);
+      if (row.suggestion) main.append(` → ${row.suggestion}`);
+      if (row.status === "HIGH" || row.status === "REVIEW") {
+        const badge = document.createElement("span");
+        badge.className = `badge ${row.status.toLowerCase()}`;
+        badge.textContent = row.status;
+        main.append(badge);
+      }
+      const sub = document.createElement("div");
+      sub.className = "item-sub";
+      sub.textContent = itemLabel(item) + (item.highlighted ? "" : " · tidak di-highlight");
+      body.append(main, sub);
       const detail = [row.detail, row.alternatives && `alternatif: ${String(row.alternatives).replaceAll("|", ", ")}`]
         .filter(Boolean).join(" · ");
-      const cells = [row.page, row.original, row.suggestion || "—", tag, detail];
-      cells.forEach((value, index) => {
-        const td = document.createElement("td");
-        if (index === 1) td.className = "word";
-        td.append(value instanceof Node ? value : String(value));
-        tr.append(td);
-      });
-      tbody.append(tr);
+      if (detail) {
+        const extra = document.createElement("div");
+        extra.className = "item-detail";
+        extra.textContent = detail;
+        body.append(extra);
+      }
+      button.append(swatch(item.key), body);
+      button.addEventListener("click", () => goToItem(item));
+      li.append(button);
+      list.append(li);
     }
-    $("empty").hidden = visible.length > 0;
+    if (!shown.length) {
+      const empty = document.createElement("li");
+      empty.className = "empty";
+      empty.textContent = items.length ? "Tidak ada temuan yang cocok dengan filter." : "Tidak ada kandidat yang ditandai.";
+      list.append(empty);
+    }
+    refreshMarks();
   }
 
+  function metaValue(field) {
+    let value = field.value || "—";
+    if (field.category === "METADATA_MISMATCH" && field.normalized) value = `${field.value} → ${field.normalized}`;
+    else if (field.normalized && field.normalized !== field.value) value = `${field.value} (${field.normalized})`;
+    return value;
+  }
+
+  function renderMetaList() {
+    const list = $("meta-list");
+    list.replaceChildren();
+    const issues = metaItems.filter((item) => item.field.category === "METADATA_MISMATCH"
+      || (item.field.category === "METADATA_MISSING" && item.field.status === "REVIEW")).length;
+    $("count-meta").textContent = issues ? `(${issues} isu)` : `(${metaItems.length})`;
+    // Isu (tidak konsisten / field wajib tidak ditemukan) ditampilkan paling atas.
+    const isIssue = (field) => field.category === "METADATA_MISMATCH"
+      || (field.category === "METADATA_MISSING" && field.status === "REVIEW");
+    const ordered = [...metaItems.filter((item) => isIssue(item.field)), ...metaItems.filter((item) => !isIssue(item.field))];
+    let currentGroup = null;
+    for (const item of ordered) {
+      const field = item.field;
+      const group = isIssue(field) ? "Perlu dicek" : field.group.charAt(0) + field.group.slice(1).toLowerCase();
+      if (group !== currentGroup) {
+        currentGroup = group;
+        const head = document.createElement("li");
+        head.className = "group-head";
+        head.textContent = group;
+        list.append(head);
+      }
+      const li = document.createElement("li");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = `item${field.category === "METADATA_MISSING" && field.status !== "REVIEW" ? " dim" : ""}`;
+      button.dataset.id = item.id;
+      const navigable = item.page > 0 && item.rect.every(Number.isFinite);
+      button.disabled = !navigable;
+      const body = document.createElement("div");
+      body.className = "item-body";
+      const main = document.createElement("div");
+      main.className = "item-main clamp";
+      main.title = `${field.label}: ${metaValue(field)}`;
+      const label = document.createElement("b");
+      label.textContent = field.label;
+      main.append(label, `: ${metaValue(field)}`);
+      if (field.category === "METADATA_MISMATCH" || (field.category === "METADATA_MISSING" && field.status === "REVIEW")) {
+        const badge = document.createElement("span");
+        badge.className = `badge ${field.category === "METADATA_MISMATCH" ? "high" : "review"}`;
+        badge.textContent = (METADATA_INFO[field.category] || [field.category])[0];
+        main.append(badge);
+      }
+      const sub = document.createElement("div");
+      sub.className = "item-sub";
+      sub.textContent = navigable ? `Halaman ${item.page}` : "Tidak ada lokasi di dokumen";
+      body.append(main, sub);
+      if (field.detail) {
+        const extra = document.createElement("div");
+        extra.className = "item-detail";
+        extra.textContent = field.detail;
+        body.append(extra);
+      }
+      button.append(metadataSwatch(field.category), body);
+      if (navigable) button.addEventListener("click", () => goToItem(item));
+      li.append(button);
+      list.append(li);
+    }
+    if (!metaItems.length) {
+      const empty = document.createElement("li");
+      empty.className = "empty";
+      empty.textContent = "Metadata tidak dideteksi untuk dokumen ini.";
+      list.append(empty);
+    }
+  }
+
+  $("search").addEventListener("input", renderFindingList);
+  $("show-hidden").addEventListener("change", () => {
+    renderFilterChips();
+    renderFindingList();
+  });
+
+  // ---------------------------------------------------------------- viewer
+  function fitScale() {
+    if (!viewer.pages.length) return 1;
+    const available = $("viewer").clientWidth - (window.innerWidth <= 760 ? 32 : 48);
+    const widest = Math.max(...viewer.pages.map((page) => page.width));
+    return Math.max(0.3, Math.min(3, available / widest));
+  }
+
+  async function openViewer(pdfBytes, pdfUrl) {
+    closeViewer();
+    const status = $("viewer-status");
+    if (!window.pdfjsLib) {
+      // PDF.js gagal dimuat (mis. tanpa internet): pakai viewer PDF bawaan browser.
+      viewer.fallbackUrl = pdfUrl;
+      const frame = document.createElement("iframe");
+      frame.id = "fallback-frame";
+      frame.title = "Preview PDF";
+      frame.src = pdfUrl;
+      $("pages").replaceWith(frame);
+      status.textContent = "Preview sederhana: klik temuan membuka halamannya.";
+      status.hidden = false;
+      setZoomEnabled(false);
+      return;
+    }
+    setZoomEnabled(true);
+    status.innerHTML = '<span class="spinner"></span>Memuat preview…';
+    status.hidden = false;
+    pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER;
+    // PDF.js memindahkan buffer ke worker, jadi berikan salinan.
+    viewer.doc = await pdfjsLib.getDocument({ data: pdfBytes.slice() }).promise;
+    const container = $("pages");
+    for (let number = 1; number <= viewer.doc.numPages; number += 1) {
+      const page = await viewer.doc.getPage(number);
+      const base = page.getViewport({ scale: 1 });
+      const element = document.createElement("div");
+      element.className = "page";
+      element.dataset.page = String(number);
+      const label = document.createElement("span");
+      label.className = "page-label";
+      label.textContent = `Hal. ${number}`;
+      element.append(label);
+      container.append(element);
+      viewer.pages.push({ number, page, width: base.width, height: base.height, element, canvas: null, task: null });
+    }
+    viewer.observer = new IntersectionObserver(onPagesVisible, { root: $("viewer"), rootMargin: "600px 0px" });
+    viewer.pages.forEach((entry) => viewer.observer.observe(entry.element));
+    status.hidden = true;
+    setScale(fitScale(), true);
+  }
+
+  function closeViewer() {
+    if (viewer.observer) viewer.observer.disconnect();
+    viewer.pages.forEach((entry) => entry.task && entry.task.cancel());
+    if (viewer.doc) viewer.doc.destroy();
+    viewer.doc = null;
+    viewer.pages = [];
+    viewer.rendered.clear();
+    viewer.observer = null;
+    viewer.fallbackUrl = null;
+    activeId = null;
+    const frame = $("fallback-frame");
+    const pages = document.createElement("div");
+    pages.id = "pages";
+    if (frame) frame.replaceWith(pages);
+    else $("pages").replaceWith(pages);
+  }
+
+  function setZoomEnabled(enabled) {
+    ["zoom-in", "zoom-out", "zoom-fit"].forEach((id) => { $(id).disabled = !enabled; });
+  }
+
+  function setScale(scale, fitWidth = false) {
+    if (!viewer.pages.length) return;
+    const scroller = $("viewer");
+    // Pertahankan posisi baca: halaman yang sedang terlihat dan offset relatifnya.
+    const anchor = currentPage();
+    const offset = anchor ? (scroller.scrollTop - anchor.element.offsetTop) / (anchor.height * viewer.scale) : 0;
+    viewer.scale = scale;
+    viewer.fitWidth = fitWidth;
+    $("zoom-level").textContent = `${Math.round(scale * 100)}%`;
+    for (const entry of viewer.pages) {
+      entry.element.style.width = `${entry.width * scale}px`;
+      entry.element.style.height = `${entry.height * scale}px`;
+      dropCanvas(entry);
+    }
+    refreshMarks();
+    if (anchor) scroller.scrollTop = anchor.element.offsetTop + offset * anchor.height * scale;
+    // Render ulang halaman yang terlihat.
+    viewer.pages.forEach((entry) => {
+      viewer.observer.unobserve(entry.element);
+      viewer.observer.observe(entry.element);
+    });
+  }
+
+  function currentPage() {
+    const top = $("viewer").scrollTop;
+    return viewer.pages.find((entry) => entry.element.offsetTop + entry.element.offsetHeight > top) || viewer.pages[0];
+  }
+
+  function onPagesVisible(entries) {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      const page = viewer.pages[Number(entry.target.dataset.page) - 1];
+      if (page && !page.canvas) renderPage(page);
+    }
+  }
+
+  async function renderPage(entry) {
+    const scale = viewer.scale;
+    const ratio = Math.min(window.devicePixelRatio || 1, 2);
+    const viewport = entry.page.getViewport({ scale: scale * ratio });
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.floor(viewport.width);
+    canvas.height = Math.floor(viewport.height);
+    entry.canvas = canvas;
+    entry.element.prepend(canvas);
+    viewer.rendered.add(entry.number);
+    // Highlight, kotak metadata, dan catatan margin adalah anotasi PDF: ikut digambar ke canvas.
+    entry.task = entry.page.render({ canvasContext: canvas.getContext("2d"), viewport });
+    try {
+      await entry.task.promise;
+    } catch (error) {
+      if (error && error.name !== "RenderingCancelledException") console.error(error);
+    }
+    entry.task = null;
+    trimRendered(entry.number);
+  }
+
+  function dropCanvas(entry) {
+    if (entry.task) entry.task.cancel();
+    entry.task = null;
+    if (entry.canvas) entry.canvas.remove();
+    entry.canvas = null;
+    viewer.rendered.delete(entry.number);
+  }
+
+  function trimRendered(center) {
+    if (viewer.rendered.size <= MAX_RENDERED_PAGES) return;
+    const far = [...viewer.rendered].sort((a, b) => Math.abs(b - center) - Math.abs(a - center));
+    for (const number of far.slice(0, viewer.rendered.size - MAX_RENDERED_PAGES)) {
+      dropCanvas(viewer.pages[number - 1]);
+    }
+  }
+
+  // Kotak klik di atas setiap temuan: koordinat PyMuPDF (titik asal kiri-atas,
+  // satuan point) dikali skala. Pelebaran halaman untuk catatan margin hanya
+  // menggeser tepi kanan, jadi koordinat tidak berubah.
+  function refreshMarks() {
+    if (!viewer.pages.length) return;
+    document.querySelectorAll(".mark").forEach((mark) => mark.remove());
+    const scale = viewer.scale;
+    const pad = 2;
+    const targets = [...visibleItems(), ...metaItems.filter((item) => item.page > 0)];
+    for (const item of targets) {
+      const entry = viewer.pages[item.page - 1];
+      if (!entry || !item.rect.every(Number.isFinite)) continue;
+      const [x0, y0, x1, y1] = item.rect;
+      const mark = document.createElement("div");
+      mark.className = `mark${item.id === activeId ? " active" : ""}`;
+      mark.dataset.id = item.id;
+      mark.style.left = `${x0 * scale - pad}px`;
+      mark.style.top = `${y0 * scale - pad}px`;
+      mark.style.width = `${(x1 - x0) * scale + pad * 2}px`;
+      mark.style.height = `${(y1 - y0) * scale + pad * 2}px`;
+      mark.addEventListener("click", () => selectFromMark(item));
+      mark.addEventListener("mouseenter", (event) => showTooltip(item, event));
+      mark.addEventListener("mousemove", moveTooltip);
+      mark.addEventListener("mouseleave", hideTooltip);
+      entry.element.append(mark);
+    }
+  }
+
+  function tooltipText(item) {
+    if (item.kind === "meta") {
+      const field = item.field;
+      return [`${field.label}: ${metaValue(field)}`, field.detail].filter(Boolean);
+    }
+    const row = item.row;
+    return [
+      `${itemLabel(item)}${row.status === "HIGH" || row.status === "REVIEW" ? ` (${row.status})` : ""}`,
+      `${row.original}${row.suggestion ? ` → ${row.suggestion}` : ""}`,
+      row.detail,
+    ].filter(Boolean);
+  }
+
+  function showTooltip(item, event) {
+    const tip = $("tooltip");
+    tip.replaceChildren(...tooltipText(item).map((line, index) => {
+      const div = document.createElement("div");
+      if (index === 0) div.style.fontWeight = "600";
+      div.textContent = line;
+      return div;
+    }));
+    tip.hidden = false;
+    moveTooltip(event);
+  }
+  function moveTooltip(event) {
+    const tip = $("tooltip");
+    const x = Math.min(event.clientX + 14, window.innerWidth - tip.offsetWidth - 8);
+    const y = event.clientY + 16 + tip.offsetHeight > window.innerHeight ? event.clientY - tip.offsetHeight - 10 : event.clientY + 16;
+    tip.style.left = `${Math.max(8, x)}px`;
+    tip.style.top = `${y}px`;
+  }
+  function hideTooltip() { $("tooltip").hidden = true; }
+
+  function setActive(item) {
+    activeId = item.id;
+    document.querySelectorAll(".item[aria-current]").forEach((el) => el.removeAttribute("aria-current"));
+    const button = document.querySelector(`.item[data-id="${item.id}"]`);
+    if (button) button.setAttribute("aria-current", "true");
+    document.querySelectorAll(".mark.active").forEach((mark) => mark.classList.remove("active"));
+    const mark = document.querySelector(`.mark[data-id="${item.id}"]`);
+    if (mark) {
+      // Ulang animasi kalau temuan yang sama diklik lagi.
+      mark.classList.remove("active");
+      void mark.offsetWidth;
+      mark.classList.add("active");
+    }
+    return button;
+  }
+
+  function goToItem(item) {
+    if (viewer.fallbackUrl) {
+      setActive(item);
+      const frame = $("fallback-frame");
+      frame.src = `${viewer.fallbackUrl}#page=${item.page}`;
+      return;
+    }
+    const entry = viewer.pages[item.page - 1];
+    if (!entry) return;
+    setActive(item);
+    const scroller = $("viewer");
+    const [x0, y0, x1] = item.rect;
+    const top = entry.element.offsetTop + (Number.isFinite(y0) ? y0 * viewer.scale : 0) - scroller.clientHeight / 3;
+    const centerX = entry.element.offsetLeft + (Number.isFinite(x0) ? ((x0 + x1) / 2) * viewer.scale : 0);
+    scroller.scrollTo({
+      top: Math.max(0, top),
+      left: Math.max(0, centerX - scroller.clientWidth / 2),
+      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+    });
+    if (window.innerWidth <= 760) applySidebarState(false);
+  }
+
+  function selectFromMark(item) {
+    selectTab(item.kind === "meta" ? "meta" : "findings");
+    if (window.innerWidth <= 760 || $("app").classList.contains("sidebar-collapsed")) applySidebarState(true);
+    const button = setActive(item);
+    if (button) button.scrollIntoView({ block: "center", behavior: "smooth" });
+  }
+
+  $("zoom-in").addEventListener("click", () => {
+    setScale(ZOOM_STEPS.find((step) => step > viewer.scale + 0.001) || viewer.scale);
+  });
+  $("zoom-out").addEventListener("click", () => {
+    setScale([...ZOOM_STEPS].reverse().find((step) => step < viewer.scale - 0.001) || viewer.scale);
+  });
+  $("zoom-fit").addEventListener("click", () => setScale(fitScale(), true));
+
+  let resizeTimer = null;
+  window.addEventListener("resize", () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => { if (viewer.fitWidth) setScale(fitScale(), true); }, 150);
+  });
+
+  // Tutup menu CSV saat klik di luar.
+  document.addEventListener("click", (event) => {
+    const menu = $("csv-menu");
+    if (menu.open && !menu.contains(event.target)) menu.open = false;
+  });
+
+  // ---------------------------------------------------------------- unduhan
   function setDownload(link, blob, filename) {
     const url = URL.createObjectURL(blob);
     objectUrls.push(url);
     link.href = url;
     link.download = filename;
-  }
-
-  function base64ToBlob(base64, type) {
-    const bytes = Uint8Array.from(atob(base64), (ch) => ch.charCodeAt(0));
-    return new Blob([bytes], { type });
+    return url;
   }
 
   function csvBlob(rows) {
