@@ -465,15 +465,46 @@ batang tubuh. Karena itu setiap field hanya dicari di **zonanya**:
 | Nomor & tahun LN | Baris kapital `LEMBARAN NEGARA [REPUBLIK INDONESIA] TAHUN y NOMOR n` (atau `NOMOR n TAHUN y`) **setelah** blok tanda tangan, atau header halaman 1 format LN (`No.41, 2022`). Tahun pengundangan diambil dari tahun LN; kalau LN tidak ada, dari tanggal pengundangan. |
 | Nomor TLN | `TAMBAHAN LEMBARAN NEGARA ... NOMOR n` setelah blok tanda tangan, atau `(Penjelasan dalam Tambahan Lembaran Negara ... Nomor n)` di header halaman 1. |
 
-Tanggal dinormalisasi ke ISO. Ejaan bulan lama juga dikenali (`Pebruari`, `Nopember`,
-`Djuli`, ...). Kode jenis (`UU`, `PP`, `PERPRES`, ...) diambil dari `JENIS_PERATURAN`.
+Tanggal dinormalisasi ke ISO. Ejaan bulan lama dan Belanda juga dikenali (`Pebruari`,
+`Nopember`, `Djuli`, `Maart`, ...). Kode jenis (`UU`, `PP`, `PERPRES`, ...) diambil dari
+`JENIS_PERATURAN`.
+
+Varian yang ditangani (hasil pemindaian sampel 430 dokumen `Peraturan_0911`):
+
+- **Judul**
+  - Judul satu baris: `UNDANG-UNDANG 1946 NOMOR 15` (djpp), `UNDANG-UNDANG (UU) 1946 No. 18`
+    (BPHN), dan `... NOMOR 15 TAHUN 1946 TENTANG ...`.
+  - Spasi/tanda hubung rusak: `UNDANG -UNDANG`, `UNDANG.UNDANG`, `PERATURANPRESIDENREPUBLIKINDONESIA`,
+    `NOMOR 202TAHUN2024`, dan tanda baca nyasar setelah tahun (`TAHUN 2025…`).
+  - Nomor berkode `NOMOR PM 16 TAHUN 2024`.
+  - Jenis salah baca OCR (`PERATURAN PEMERNTAH`): nomor/tahun tetap diambil dari baris
+    `NOMOR`, jenis diberi keterangan "tidak dikenali".
+- **Blok tanda tangan**
+  - `Disahkan Di Jakarta,`, dan anchor + tanggal dalam satu baris (`Diundangkan pada tanggal ...`).
+  - Jabatan tanpa koma/`ttd.` (dibatasi ruang tanda tangan), jabatan dalam kurung
+    `(PEMANGKU DJABATAN SEMENTARA)`, dan jabatan beberapa baris sebelum `Ttd.`.
+  - Placeholder tanda tangan elektronik (`Д`, `Ѽ`) pada Permen 2024-2025. Tanggal yang
+    kosong dilaporkan `MISSING` (REVIEW) dengan keterangan `'pada tanggal' tanpa tanggal`.
+  - Watermark diagonal (`ditjen Peraturan Perundang-undangan`) diabaikan.
+  - Penetapan tidak diambil setelah blok pengundangan dokumen utama: Perpu di Lampiran
+    UU 7/2023 punya blok `Ditetapkan` sendiri.
+- **Bukan masalah** (MISSING berstatus `INFO` beserta alasannya)
+  - Dokumen Penjelasan saja (`...pjl.pdf`; TLN dan rujukan LN diambil dari header).
+  - Dokumen Lampiran saja.
+  - UU yang `dinyatakan sah berdasarkan ketentuan Pasal 20 ayat (5)`.
+  - Perpres lama yang `mulai berlaku pada tanggal ditetapkan` (tidak diundangkan).
+- **Berita Negara** (Permen) diperlakukan sama dengan Lembaran Negara.
+- **Halaman OCR**
+  - Huruf yang mirip angka pada tanggal dan nomor dibaca sebagai angka (`2O23`, `2Ol9`, `lO`).
+  - Ketidakkonsistenan yang tersisa di halaman OCR berstatus `REVIEW`, bukan `HIGH`.
 
 **Cek konsistensi** menghasilkan `METADATA_MISMATCH` (status `HIGH`), yang ditandai
 kotak merah tepat di nilai yang bermasalah:
 
 - jenis/nomor/tahun di judul Penjelasan (`PENJELASAN ATAS ...`) atau header Lampiran
   berbeda dengan judul peraturan. Contoh nyata: uu4-1955 hal. 6 menulis
-  `NOMOR 4 TAHUN 1995`;
+  `NOMOR 4 TAHUN 1995`. Pengecualian: peraturan yang disebut di "tentang" (mis. Perpu
+  yang ditetapkan menjadi UU) dan contoh format yang diawali `Contoh:` (Lampiran UU 12/2011);
 - tahun penetapan berbeda dengan tahun di judul;
 - tanggal pengundangan lebih awal dari tanggal penetapan;
 - tahun LN berbeda dengan tahun tanggal pengundangan;
@@ -494,10 +525,12 @@ di field `metadata`, dan halaman web menampilkannya sebagai tabel.
 
 Batasan:
 
-- Pola zona diverifikasi pada 5 UU di `input/` (format 1946 BPHN, 1955, 1994, 2010, dan
-  LN 2022). Jenis lain (PP, Perpres, Permen, Perda) sudah dikenali sebagai jenis, tetapi
-  belum diuji dengan sampel nyata. Kop yang berbeda, misalnya nama kementerian di atas
-  judul atau nomor tanpa kata `TAHUN`, mungkin perlu penyesuaian.
+- Pada sampel 430 dokumen `Peraturan_0911` (3 UU per tahun 1945-2026, 60 PP, 60
+  Perpres, 70 Permen), metadata wajib lengkap pada 225/240 UU, 57/60 PP, dan 53/60
+  Perpres. Sisanya kebanyakan memang tidak memuat blok tanda tangan/pengundangan dalam
+  teksnya, atau teks OCR-nya terlalu rusak.
+- Pada Permen 2024-2025, tanggal pengundangan hampir selalu berupa placeholder tanda
+  tangan elektronik, sehingga dilaporkan `MISSING` (REVIEW). Perda belum diuji.
 - Kalau blok tanda tangan tidak ditemukan, LN hanya dicari di header halaman 1. Tidak
   ada zona lain yang aman dari sitasi LN di batang tubuh.
 - Halaman OCR dengan salah baca pada kata anchor (`Disahkan`, `NOMOR`, `pada tanggal`)

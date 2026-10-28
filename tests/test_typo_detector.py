@@ -422,6 +422,170 @@ class MetadataTest(unittest.TestCase):
         missing = self.issues(fields, td.METADATA_MISSING)
         self.assertEqual([(f.field, f.status) for f in missing], [("nomor_tln", "INFO")])
 
+    def test_judul_satu_baris(self):  # uu15-1946 (djpp): "UNDANG-UNDANG 1946 NOMOR 15"
+        cases = {
+            "UNDANG-UNDANG 1946 NOMOR 15": ("UU", "15", "1946"),
+            "UNDANG-UNDANG (UU) 1946 No. 18 (18/1946)": ("UU", "18", "1946"),
+            "PERATURAN PEMERINTAH NOMOR 7 TAHUN 1950": ("PP", "7", "1950"),
+        }
+        for row, (kode, nomor, tahun) in cases.items():
+            found, _ = self.detect([row, "TENTANG", "TAMBAHAN POKOK PAJAK BUMI", "PRESIDEN REPUBLIK INDONESIA,"])
+            self.assertEqual(
+                (found["jenis"].normalized, found["nomor"].value, found["tahun"].value), (kode, nomor, tahun), row
+            )
+            self.assertEqual(found["tentang"].value, "TAMBAHAN POKOK PAJAK BUMI", row)
+        # TENTANG di baris yang sama
+        found, _ = self.detect(["UNDANG-UNDANG NOMOR 15 TAHUN 1946 TENTANG PAJAK BUMI", "PRESIDEN REPUBLIK INDONESIA,"])
+        self.assertEqual(found["tentang"].value, "PAJAK BUMI")
+
+    def test_judul_toleran_spasi_dan_ocr(self):
+        cases = {
+            ("UNDANG -UNDANG REPUBLIK INDONESIA", "NOMOR 15 TAHUN 2012"): ("UU", "15", "2012"),  # UU 15/2012
+            ("PERATURANPRESIDENREPUBLIKINDONESIA", "NOMOR 175TAHUN 2014"): ("PERPRES", "175", "2014"),
+            ("PERATURAN MENTERI PERHUBUNGAN REPUBLIK INDONESIA", "NOMOR PM 16 TAHUN 2024"): ("PERMEN", "PM 16", "2024"),
+            ("PERATURAN PEMERNTAH REPUBLIK INDONESIA", "NOMOR 13 TAHUN 1996"): ("", "13", "1996"),  # salah baca OCR
+            ("PERATURAN PEMERINTAHAN NOMOR 16 TAHUN 1949",): ("PP", "16", "1949"),
+        }
+        for rows, (kode, nomor, tahun) in cases.items():
+            found, _ = self.detect(["PRESIDEN", *rows, "TENTANG", "PAJAK", "PRESIDEN REPUBLIK INDONESIA,"])
+            self.assertEqual((found["nomor"].value, found["tahun"].value), (nomor, tahun), rows)
+            self.assertEqual(found["jenis"].normalized, kode, rows)
+            self.assertEqual(found["tentang"].value, "PAJAK", rows)
+
+    def test_tanggal_toleran(self):
+        self.assertEqual(td._parse_tanggal("16 Maart 1946"), td.date(1946, 3, 16))  # uu2-1946
+        self.assertEqual(td._parse_tanggal("7 Maret,1978"), td.date(1978, 3, 7))  # UU 1/1978
+        self.assertEqual(td._parse_tanggal("13 Januari2O23", ocr=True), td.date(2023, 1, 13))
+        self.assertEqual(td._parse_tanggal("lO September 2025", ocr=True), td.date(2025, 9, 10))
+        self.assertIsNone(td._parse_tanggal("13 Januari2O23"))  # di halaman native tetap tidak valid
+        self.assertIsNone(td._parse_tanggal("13 Januari2O2S", ocr=True))
+
+    def test_mismatch_di_halaman_ocr_jadi_review(self):  # SALINAN 2019-2025 berlapis teks OCR
+        page = _page_from_lines(1, _TITLE_LINES + ["Disahkan di Jakarta", "pada tanggal 9 Nopember 2O2S", "PRESIDEN,", "X"])
+        fields = td.detect_metadata([(1, page[1], "ocr_layer")])
+        mismatch = next(f for f in fields if f.category == td.METADATA_MISMATCH)
+        self.assertEqual(mismatch.status, "REVIEW")
+        self.assertIn("OCR", mismatch.detail)
+
+    def test_blok_tanda_tangan_varian(self):
+        # anchor dan tanggal satu baris + jabatan dalam kurung (UU 12/1950); "Di" kapital (hukumonline)
+        found, _ = self.detect(
+            _TITLE_LINES,
+            [
+                "Disahkan Di Jakarta,",
+                "Pada Tanggal 9 Nopember 1994",
+                "PRESIDEN REPUBLIK INDONESIA,",
+                "(PEMANGKU DJABATAN SEMENTARA)",
+                "ASSAAT",
+                "Diundangkan pada tanggal 9 Nopember 1994",
+                "PRESIDIUM KABINET AMPERA,",
+                "SEKRETARIS,",
+                "Ttd.",
+                "SUDHARMONO S.H.",
+            ],
+        )
+        self.assertEqual(found["tempat_penetapan"].value, "Jakarta")
+        self.assertEqual(found["pejabat_penetapan"].value, "PRESIDEN REPUBLIK INDONESIA, (PEMANGKU DJABATAN SEMENTARA) / ASSAAT")
+        self.assertEqual(found["tanggal_pengundangan"].normalized, "1994-11-09")
+        self.assertEqual(found["pejabat_pengundangan"].value, "PRESIDIUM KABINET AMPERA, SEKRETARIS / SUDHARMONO S.H")
+
+    def test_tanggal_placeholder_tanda_tangan_elektronik(self):  # Permen 2024-2025
+        found, fields = self.detect(
+            _TITLE_LINES,
+            [
+                "Diundangkan di Jakarta",
+                "pada tanggal",
+                "Д",
+                "DIREKTUR JENDERAL",
+                "PERATURAN PERUNDANG-UNDANGAN",
+                "KEMENTERIAN HUKUM REPUBLIK INDONESIA,",
+                "Ѽ",
+                "DHAHANA PUTRA",
+                "BERITA NEGARA REPUBLIK INDONESIA TAHUN 2025 NOMOR 12",
+            ],
+        )
+        self.assertTrue(found["pejabat_pengundangan"].value.endswith("/ DHAHANA PUTRA"))
+        self.assertEqual(found["nomor_ln"].value, "12")  # Berita Negara
+        tanggal = next(f for f in fields if f.field == "tanggal_pengundangan")
+        self.assertEqual((tanggal.category, tanggal.status), (td.METADATA_MISSING, "REVIEW"))
+
+    def test_dokumen_penjelasan_saja(self):  # uu3-2020pjl.pdf
+        found, fields = self.detect(
+            [
+                "TAMBAHAN",
+                "LEMBARAN NEGARA",
+                "No. 6525",
+                "(Penjelasan atas Lembaran Negara Republik Indonesia",
+                "Tahun 2020 Nomor 147)",
+                "PENJELASAN",
+                "ATAS",
+                "UNDANG-UNDANG REPUBLIK INDONESIA",
+                "NOMOR 3 TAHUN 2020",
+                "TENTANG",
+                "PERTAMBANGAN",
+                "I. UMUM",
+            ]
+        )
+        self.assertEqual((found["nomor_tln"].value, found["nomor_ln"].value), ("6525", "147"))
+        statuses = {f.field: f.status for f in fields if f.category == td.METADATA_MISSING}
+        self.assertEqual(statuses["tanggal_penetapan"], "INFO")
+        self.assertEqual(statuses["pejabat_pengundangan"], "INFO")
+
+    def test_uu_penetapan_perpu(self):  # UU 7/2023: sah tanpa tanda tangan, Perpu di Lampiran
+        found, fields = self.detect(
+            [
+                "UNDANG-UNDANG REPUBLIK INDONESIA",
+                "NOMOR 7 TAHUN 2023",
+                "TENTANG",
+                "PENETAPAN PERATURAN PEMERINTAH PENGGANTI UNDANG-UNDANG",
+                "NOMOR 1 TAHUN 2022 TENTANG PEMILU MENJADI UNDANG-UNDANG",
+                "PRESIDEN REPUBLIK INDONESIA,",
+            ],
+            [
+                "Diundangkan di Jakarta",
+                "pada tanggal 4 Mei 2023",
+                "MENTERI SEKRETARIS NEGARA,",
+                "PRATIKNO",
+                "Undang-Undang ini dinyatakan sah berdasarkan ketentuan Pasal 20 ayat (5)",
+            ],
+            [
+                "PENJELASAN",
+                "ATAS",
+                "PERATURAN PEMERINTAH PENGGANTI UNDANG-UNDANG REPUBLIK INDONESIA",
+                "NOMOR 1 TAHUN 2022",
+                "Ditetapkan di Jakarta",
+                "pada tanggal 12 Desember 2022",
+                "PRESIDEN REPUBLIK INDONESIA,",
+                "JOKO WIDODO",
+            ],
+        )
+        self.assertNotIn("tanggal_penetapan", found)
+        self.assertEqual(self.issues(fields, td.METADATA_MISMATCH), [])
+        statuses = {f.field: (f.status, f.detail) for f in fields if f.category == td.METADATA_MISSING}
+        self.assertEqual(statuses["tanggal_penetapan"][0], "INFO")
+        self.assertIn("Pasal 20 ayat (5)", statuses["tanggal_penetapan"][1])
+
+    def test_contoh_penjelasan_di_lampiran_diabaikan(self):  # UU 12/2011
+        _, fields = self.detect(
+            _TITLE_LINES,
+            ["Contoh:", "PENJELASAN", "ATAS", "UNDANG-UNDANG REPUBLIK INDONESIA", "NOMOR 3 TAHUN 2011"],
+        )
+        self.assertEqual(self.issues(fields, td.METADATA_MISMATCH), [])
+
+    def test_nama_dipisah_ruang_tanda_tangan(self):  # uu15-1946: jabatan tanpa "," dan tanpa "ttd."
+        found, _ = self.detect(
+            _TITLE_LINES,
+            ["Diumumkan", "pada tanggal 21 September 1946.", "SEKRETARIS NEGARA", "", "A.G. PRINGGODIGDO."],
+        )
+        self.assertEqual(found["pejabat_pengundangan"].value, "SEKRETARIS NEGARA / A.G. PRINGGODIGDO")
+
+    def test_watermark_diagonal_diabaikan(self):  # uu15-1946: "ditjen Peraturan Perundang-undangan"
+        page = _page_from_lines(1, ["SEKRETARIS NEGARA", "A.G. PRINGGODIGDO."])
+        page[1].append(_word("Perundang-undangan"))
+        page[1][-1]["bbox"] = (5.0, 0.0, 66.0, 61.0)  # bbox kata miring 45 derajat: hampir persegi
+        rows = [" ".join(w["text"] for w in row) for row in td._visual_rows(page[1])]
+        self.assertEqual(rows, ["SEKRETARIS NEGARA", "A.G. PRINGGODIGDO."])
+
     def test_ln_di_judul_dan_mengingat_bukan_metadata(self):  # uu4-1955, UU 10/2010
         found, fields = self.detect(
             [

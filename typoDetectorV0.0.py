@@ -181,7 +181,17 @@ DETECT_METADATA = True
 # aslinya"), dan anchor "Disahkan di ..." harus tetap berada di awal baris.
 METADATA_COLUMN_GAP = 40  # pt
 METADATA_TITLE_MAX_ROWS = 15  # batas baris blok judul (jenis s.d. akhir "tentang")
-METADATA_SIGNER_MAX_ROWS = 6  # batas baris jabatan + "ttd." + nama setelah baris tanggal
+METADATA_SIGNER_MAX_ROWS = 8  # batas baris jabatan + "ttd." + nama setelah baris tanggal
+# Ruang tanda tangan: baris yang terpisah dari baris jabatan sebelumnya oleh
+# celah > (jarak baris normal blok itu + rasio ini x tinggi baris) adalah nama,
+# walaupun jabatannya tidak diakhiri "," / "." dan tidak ada "ttd." (uu15-1946:
+# "SEKRETARIS NEGARA" / <kosong> / "A.G. PRINGGODIGDO.").
+METADATA_SIGNER_GAP_RATIO = 0.8
+# Kata yang bbox-nya jauh lebih tinggi dari median kata di halaman DAN tidak
+# jauh lebih lebar dari tingginya adalah teks miring/vertikal, mis. watermark
+# diagonal djpp "ditjen Peraturan Perundang-undangan" yang terselip di blok
+# tanda tangan. Judul berfont besar tetap lolos karena bbox-nya melebar.
+METADATA_ROTATED_HEIGHT_RATIO = 1.4
 METADATA_RECT_PADDING = 1.5  # pt, jarak kotak metadata dari teks
 
 # --- Konfigurasi OCR (fallback untuk halaman tanpa text layer / hasil scan) ---
@@ -1687,7 +1697,7 @@ METADATA_FIELDS = (
     ("tanggal_pengundangan", "Tanggal pengundangan", "PENGUNDANGAN", True),
     ("pejabat_pengundangan", "Pejabat pengundangan", "PENGUNDANGAN", True),
     ("tahun_pengundangan", "Tahun pengundangan", "PENGUNDANGAN", False),
-    ("nomor_ln", "Nomor Lembaran Negara", "PENGUNDANGAN", False),
+    ("nomor_ln", "Nomor Lembaran/Berita Negara", "PENGUNDANGAN", False),
     ("nomor_tln", "Nomor Tambahan LN", "PENGUNDANGAN", False),
 )
 _METADATA_FIELD_INFO = {key: (label, group) for key, label, group, _ in METADATA_FIELDS}
@@ -1716,42 +1726,107 @@ JENIS_PERATURAN = {
     "PERATURAN WALI KOTA": "PERWALI",
 }
 _JENIS_KEYS = sorted(JENIS_PERATURAN, key=len, reverse=True)
-_JENIS_ALT = "|".join(re.escape(key) for key in _JENIS_KEYS)
-_JENIS_ROW_PATTERN = re.compile(rf"^(?:{_JENIS_ALT})\b")
-# Format salinan BPHN lama: "UNDANG-UNDANG (UU)  1946 No. 18 (18/1946)".
-_BPHN_TITLE_PATTERN = re.compile(
-    rf"^(?P<jenis>{_JENIS_ALT})\s*\((?P<kode>[A-Z]+)\)\s+(?P<tahun>(?:18|19|20)\d{{2}})\s+No\.?\s*(?P<nomor>[\w./-]+)"
+
+
+def _tolerant_jenis(key: str) -> str:
+    """
+    Regex jenis yang toleran spasi/tanda hubung hasil konversi atau OCR:
+    "UNDANG -UNDANG" (UU 15/2012), "UNDANG.UNDANG" (UU 108/2024),
+    "UNDANG-UNDANGREPUBLIK" (UU 21/2022), "PERATURANPRESIDENREPUBLIK..." (Perpres 175/2014).
+    """
+    words = [r"\s*[-.]?\s*".join(re.escape(part) for part in word.split("-")) for word in key.split()]
+    return r"\s*".join(words)
+
+
+_JENIS_ALT = "|".join(_tolerant_jenis(key) for key in _JENIS_KEYS)
+_JENIS_ROW_PATTERN = re.compile(rf"^(?:{_JENIS_ALT})")
+# Akhir nomor/tahun di judul: bukan huruf, angka, atau "/" - tanda baca nyasar
+# sesudah tahun tetap diterima ("TAHUN 2025…" Permendag 35/2025, "TAHUN 2022`"
+# Permenkumham 12/2022).
+_NUMBER_END = r"(?![\w/])"
+# Judul satu baris (jenis + nomor + tahun), dengan kode singkatan opsional:
+# - tahun dulu: salinan BPHN "UNDANG-UNDANG (UU)  1946 No. 18 (18/1946)",
+#   djpp.depkumham "UNDANG-UNDANG 1946 NOMOR 15" (uu15-1946);
+# - nomor dulu: "UNDANG-UNDANG NOMOR 15 TAHUN 1946".
+_INLINE_JENIS = rf"^(?P<jenis>(?:{_JENIS_ALT})(?:\s*REPUBLIK\s*INDONESIA)?)(?:\s*\((?P<kode>[A-Z]+)\))?"
+_INLINE_TITLE_PATTERNS = (
+    re.compile(
+        _INLINE_JENIS
+        + r"\s+(?P<tahun>(?:18|19|20)\d{2})\s+(?:NOMOR|No\.?)\s*:?\s*(?P<nomor>[\w./-]+?)\.?" + _NUMBER_END
+    ),
+    re.compile(
+        _INLINE_JENIS
+        + r"\s+(?:NOMOR|No\.?)\s*:?\s*(?P<nomor>[\w./-]+?)\.?"
+        + r"(?:\s+TAHUN\s+(?P<tahun>(?:18|19|20)\d{2}))?"
+        + _NUMBER_END
+    ),
 )
 # Tahun opsional: Permen sering bernomor "12/PMK.010/2020" tanpa "TAHUN".
+# Nomor boleh berawalan kode ("NOMOR PM 16 TAHUN 2024", Permenhub) dan spasi
+# sebelum/sesudah "TAHUN" boleh hilang ("NOMOR 202TAHUN2024", hasil OCR).
 _TITLE_NOMOR_PATTERN = re.compile(
-    r"^NOMOR\s*:?\s+(?P<nomor>[\w./-]+?)\.?(?:\s+TAHUN\s+(?P<tahun>(?:18|19|20)\d{2}))?(?=\s|$)"
+    r"^NOMOR\s*:?\s*(?P<nomor>(?:[A-Z]{1,6}\s+)?[\w./-]+?)\.?(?:\s*TAHUN\s*(?P<tahun>(?:18|19|20)\d{2}))?"
+    + _NUMBER_END
 )
+# Cadangan kalau baris jenis tidak dikenali (salah baca OCR "PERATURAN
+# PEMERNTAH", PP 13/1996): baris "NOMOR x TAHUN y" (wajib ada TAHUN) di awal
+# halaman pertama, atau jenis tak dikenal + nomor + tahun dalam satu baris
+# ("PERATURAN PEMERINTAHAN NOMOR 16 TAHUN 1949").
+_FALLBACK_INLINE_TITLE_PATTERN = re.compile(
+    r"^(?P<jenis>[A-Z][A-Z .,-]{3,}?)\s+NOMOR\s*:?\s*(?P<nomor>[\w./-]+?)\.?\s*TAHUN\s*(?P<tahun>(?:18|19|20)\d{2})"
+    + _NUMBER_END
+)
+METADATA_FALLBACK_TITLE_ROWS = 15
 _TITLE_TENTANG_PATTERN = re.compile(r"^TENTANG\b\s*")
 _TITLE_END_PATTERN = re.compile(
     r"^(?:DENGAN\s+RAHMAT|PRESIDEN\s+REPUBLIK\s+INDONESIA\s*,|Menimbang|MENIMBANG|MEMUTUSKAN|Memutuskan)"
 )
 # Anchor blok tanda tangan: D kapital di awal baris, supaya "ditetapkan"/
-# "diundangkan" di batang tubuh tidak ikut.
+# "diundangkan" di batang tubuh tidak ikut. "di" bebas huruf besar/kecil
+# ("Disahkan Di Jakarta," hukumonline), dan "pada tanggal ..." boleh berada di
+# baris yang sama ("Diundangkan pada tanggal 8 Agustus 1950", UU 12/1950).
+_ANCHOR_TAIL = r"[ .,]*(?=\s+(?i:pada\s+tanggal)|[ .,]*$)"
 _PENETAPAN_ANCHOR = re.compile(
-    r"^(?:Disahkan|Ditetapkan|DISAHKAN|DITETAPKAN)\s+(?:di|DI)\s+(?P<tempat>[^\n]+?)[ .,]*$", re.M
+    r"^(?:Disahkan|Ditetapkan|DISAHKAN|DITETAPKAN)\s+(?i:di)\s+(?P<tempat>[^\n]+?)" + _ANCHOR_TAIL, re.M
 )
 _PENGUNDANGAN_ANCHOR = re.compile(
-    r"^(?:Diundangkan|Diumumkan|DIUNDANGKAN|DIUMUMKAN)(?:\s+(?:di|DI)\s+(?P<tempat>[^\n]+?))?[ .,]*$", re.M
+    r"^(?:Diundangkan|Diumumkan|DIUNDANGKAN|DIUMUMKAN)(?:\s+(?i:di)\s+(?P<tempat>[^\n]+?))?" + _ANCHOR_TAIL, re.M
 )
-_TANGGAL_PATTERN = re.compile(r"pada\s+tanggal\s+(?P<tanggal>\d{1,2}\s+[^\W\d_]+\s+(?:18|19|20)\d{2})", re.I)
+# Spasi antara bulan dan tahun boleh hilang ("13 Januari2023", hasil OCR) atau
+# berupa koma ("7 Maret,1978").
+_TANGGAL_PATTERN = re.compile(r"pada\s+tanggal\s+(?P<tanggal>\d{1,2}\s*[^\W\d_]+[\s,]*(?:18|19|20)\d{2})", re.I)
+# "pada tanggal" tanpa tanggal yang terbaca: sisa baris dipakai apa adanya,
+# mis. placeholder tanda tangan elektronik "Д" (Permen 2024-2025) atau tahun
+# hasil OCR "2O2S".
+_TANGGAL_RAW_PATTERN = re.compile(r"pada\s+tanggal\b[ \t]*(?P<tanggal>[^\n]*)", re.I)
 _TTD_PATTERN = re.compile(r"^\(?ttd\.?\)?$", re.I)
+# Lembaran Negara (UU, PP, Perpres) atau Berita Negara (Permen).
 _LN_PATTERNS = (
     re.compile(
-        r"^LEMBARAN[\s-]+NEGARA(?:\s+REPUBLIK\s+INDONESIA)?\s+TAHUN\s+(?P<tahun>\d{4})\s+(?:NOMOR|NO\.?)\s*(?P<nomor>\d+)",
+        r"^(?:LEMBARAN|BERITA)[\s-]+NEGARA(?:\s+REPUBLIK\s+INDONESIA)?\s+TAHUN\s+(?P<tahun>\d{4})\s+"
+        r"(?:NOMOR|NO\.?)\s*(?P<nomor>\d+)",
         re.M,
     ),
     re.compile(
-        r"^LEMBARAN[\s-]+NEGARA(?:\s+REPUBLIK\s+INDONESIA)?\s+(?:NOMOR|NO\.?)\s*(?P<nomor>\d+)\s+TAHUN\s+(?P<tahun>\d{4})",
+        r"^(?:LEMBARAN|BERITA)[\s-]+NEGARA(?:\s+REPUBLIK\s+INDONESIA)?\s+(?:NOMOR|NO\.?)\s*(?P<nomor>\d+)\s+"
+        r"TAHUN\s+(?P<tahun>\d{4})",
         re.M,
     ),
 )
+# Dokumen Penjelasan saja (TLN, mis. uu3-2020pjl.pdf): header "TAMBAHAN /
+# LEMBARAN NEGARA / No. 6525 / ... (Penjelasan atas Lembaran Negara Republik
+# Indonesia Tahun 2020 Nomor 147)".
+_HEADER_TLN_NO_PATTERN = re.compile(r"TAMBAHAN\s+LEMBARAN\s+NEGARA\b.*?\bNo\.\s*(?P<nomor>\d+)", re.S)
+_HEADER_LN_REFERENCE_PATTERN = re.compile(
+    r"Penjelasan\s+atas\s+Lembaran\s+Negara(?:\s+Republik\s+Indonesia)?\s+Tahun\s+(?P<tahun>\d{4})\s+"
+    r"Nomor\s+(?P<nomor>\d+)",
+    re.I,
+)
+# Alasan sah blok tanda tangan tidak ada: field-nya tidak dilaporkan sebagai masalah.
+_UNSIGNED_UU_PATTERN = re.compile(r"dinyatakan\s+sah\s+berdasarkan\s+ketentuan\s+Pasal\s+20\s+ayat\s+\(5\)", re.I)
+_NOT_PROMULGATED_PATTERN = re.compile(r"mulai\s+berlaku\s+pada\s+tanggal\s+ditetapkan", re.I)
 _TLN_PATTERN = re.compile(
-    r"^TAMBAHAN\s+LEMBARAN[\s-]+NEGARA(?:\s+REPUBLIK\s+INDONESIA)?\s+(?:NOMOR|NO\.?)\s*(?P<nomor>\d+)", re.M
+    r"^TAMBAHAN\s+(?:LEMBARAN|BERITA)[\s-]+NEGARA(?:\s+REPUBLIK\s+INDONESIA)?\s+(?:NOMOR|NO\.?)\s*(?P<nomor>\d+)", re.M
 )
 # Header hal. 1 format LN (UU 3/2022): "LEMBARAN NEGARA / REPUBLIK INDONESIA /
 # No.41, 2022 / ... (Penjelasan dalam Tambahan Lembaran Negara Republik
@@ -1768,11 +1843,11 @@ _REFERENCE_TITLE_TAIL = (
 _PENJELASAN_PATTERN = re.compile(r"^PENJELASAN\s+ATAS" + _REFERENCE_TITLE_TAIL, re.M)
 _LAMPIRAN_PATTERN = re.compile(r"^LAMPIRAN(?:\s+[IVXLC]+)?" + _REFERENCE_TITLE_TAIL, re.M)
 
-# Nama bulan, termasuk ejaan lama yang dipakai di sampel ("Nopember" UU 10/1994).
+# Nama bulan, termasuk ejaan lama ("Nopember" UU 10/1994) dan Belanda ("Maart" uu2-1946).
 _BULAN = {
-    "januari": 1, "djanuari": 1, "pebruari": 2, "februari": 2, "maret": 3, "april": 4, "mei": 5,
+    "januari": 1, "djanuari": 1, "pebruari": 2, "februari": 2, "maret": 3, "maart": 3, "april": 4, "mei": 5,
     "juni": 6, "djuni": 6, "juli": 7, "djuli": 7, "agustus": 8, "augustus": 8, "september": 9,
-    "oktober": 10, "nopember": 11, "november": 11, "desember": 12, "december": 12,
+    "oktober": 10, "october": 10, "nopember": 11, "november": 11, "desember": 12, "december": 12,
 }
 
 
@@ -1796,8 +1871,19 @@ def _visual_rows(words: list) -> list:
     _row_right_edge), urut kiri ke kanan, lalu pecah pada celah horizontal >=
     METADATA_COLUMN_GAP. Pada teks rata kiri-kanan PyMuPDF memecah satu baris
     jadi banyak "line" (tiap kata baris "Menimbang" uu4-1955 jadi line sendiri),
-    jadi nomor block/line tidak bisa dipakai.
+    jadi nomor block/line tidak bisa dipakai. Teks miring/vertikal (watermark)
+    dibuang, lihat METADATA_ROTATED_HEIGHT_RATIO.
     """
+    heights = sorted(w["bbox"][3] - w["bbox"][1] for w in words)
+    median_height = heights[len(heights) // 2] if heights else 0
+    words = [
+        w
+        for w in words
+        if not (
+            w["bbox"][3] - w["bbox"][1] > METADATA_ROTATED_HEIGHT_RATIO * median_height
+            and w["bbox"][3] - w["bbox"][1] > 0.5 * (w["bbox"][2] - w["bbox"][0])
+        )
+    ]
     rows = []
     for item in sorted(words, key=lambda w: ((w["bbox"][1] + w["bbox"][3]) / 2, w["bbox"][0])):
         y0, y1 = item["bbox"][1], item["bbox"][3]
@@ -1834,10 +1920,13 @@ class _DocumentText:
         parts = []
         self.spans = []  # (start, end, page, row, bbox)
         self.rows = []  # (start, end, page)
+        self.row_spans = []  # (y0, y1) tiap baris
+        self.ocr_pages = {page_number for page_number, _, source in pages if source in OCR_SOURCES}
         pos = 0
         for page_number, words, _ in pages:
             for row in _visual_rows(words):
                 row_start = pos
+                self.row_spans.append((min(w["bbox"][1] for w in row), max(w["bbox"][3] for w in row)))
                 for k, item in enumerate(row):
                     if k:
                         parts.append(" ")
@@ -1859,6 +1948,16 @@ class _DocumentText:
     def row_text(self, index: int) -> str:
         start, end, _ = self.rows[index]
         return self.text[start:end]
+
+    def is_ocr(self, offset: int) -> bool:
+        """True kalau posisi karakter berada di halaman OCR (termasuk text layer OCR)."""
+        return self.rows[self.row_index(offset)][2] in self.ocr_pages if self.rows else False
+
+    def row_gap(self, upper: int, lower: int) -> Optional[float]:
+        """Celah vertikal (pt) antara dua baris, atau None kalau beda halaman."""
+        if self.rows[upper][2] != self.rows[lower][2]:
+            return None
+        return self.row_spans[lower][0] - self.row_spans[upper][1]
 
     def locate(self, start: int, end: int) -> tuple:
         """(halaman, rect per baris) untuk rentang karakter; baris di halaman lain dibuang."""
@@ -1885,127 +1984,228 @@ def _clean_value(text: str) -> str:
 
 
 def _jenis_code(text: str) -> str:
-    text = re.sub(r"\s+", " ", text).upper()
-    return next((JENIS_PERATURAN[key] for key in _JENIS_KEYS if text.startswith(key)), "")
+    """Kode jenis; spasi, tanda hubung, dan titik diabaikan ("UNDANG.UNDANG", "PERATURANPRESIDEN")."""
+    squash = lambda value: re.sub(r"[\s.-]+", "", value).upper()  # noqa: E731
+    text = squash(text)
+    return next((JENIS_PERATURAN[key] for key in _JENIS_KEYS if text.startswith(squash(key))), "")
 
 
-def _parse_tanggal(text: str):
-    """"9 Nopember 1994" -> date(1994, 11, 9), atau None kalau bulan/tanggal tidak valid."""
-    match = re.fullmatch(r"(\d{1,2})\s+([^\W\d_]+)\s+(\d{4})", re.sub(r"\s+", " ", text.strip(" ,.")))
+# Salah baca OCR yang umum pada angka: "2O23", "2Ol9", "lO September" (SALINAN 2019-2025).
+_OCR_DIGIT_FOLD = str.maketrans({"O": "0", "o": "0", "l": "1", "I": "1", "i": "1", "L": "1"})
+
+
+def _parse_tanggal(text: str, ocr: bool = False):
+    """
+    "9 Nopember 1994" -> date(1994, 11, 9), atau None kalau bulan/tanggal tidak
+    valid. Dengan `ocr`, huruf yang mirip angka pada hari/tahun dibaca sebagai
+    angka (_OCR_DIGIT_FOLD).
+    """
+    digit = r"[\dOolIiL]" if ocr else r"\d"
+    match = re.fullmatch(rf"({digit}{{1,2}})\s*([^\W\d_]+?)[\s,]*({digit}{{4}})", re.sub(r"\s+", " ", text.strip(" ,.")))
     if not match or match.group(2).lower() not in _BULAN:
         return None
+    day, year = (match.group(k).translate(_OCR_DIGIT_FOLD) for k in (1, 3))
     try:
-        return date(int(match.group(3)), _BULAN[match.group(2).lower()], int(match.group(1)))
+        return date(int(year), _BULAN[match.group(2).lower()], int(day))
     except ValueError:
         return None
 
 
-def _normalize_nomor(nomor: str) -> str:
-    return nomor.strip(" .").lstrip("0") or nomor
+def _normalize_nomor(nomor: str, ocr: bool = False) -> str:
+    nomor = nomor.strip(" .")
+    if ocr:
+        nomor = nomor.translate(_OCR_DIGIT_FOLD)
+    return nomor.lstrip("0") or nomor
+
+
+def _set_nomor_tahun(block: dict, base: int, match) -> None:
+    """Isi posisi nomor dan tahun dari `match` (offset baris `base`); tahun dari akhir nomor "../2020" kalau perlu."""
+    block["nomor"] = (base + match.start("nomor"), base + match.end("nomor"))
+    if match.group("tahun"):
+        block["tahun"] = (base + match.start("tahun"), base + match.end("tahun"))
+    else:
+        year = re.search(r"(?:18|19|20)\d{2}$", match.group("nomor"))
+        if year:
+            block["tahun"] = (block["nomor"][0] + year.start(), block["nomor"][1])
+
+
+def _tentang_start(doc: _DocumentText, row: int, offset: int) -> tuple:
+    """
+    (baris, offset) awal teks "tentang" setelah nomor/tahun yang berakhir di
+    (row, offset): kata "TENTANG" dilewati baik di sisa baris yang sama ("...
+    NOMOR 4 TAHUN 1955 TENTANG X") maupun sebagai baris sendiri. Sisa baris
+    lain ("(18/1946)" salinan BPHN) diabaikan; tanpa kata "TENTANG", baris
+    berikutnya langsung dianggap subjek (uu18-1946).
+    """
+    text = doc.row_text(row)
+    keyword = re.match(r"\s*TENTANG\b\s*", text[offset:])
+    if keyword:
+        if offset + keyword.end() < len(text):
+            return row, offset + keyword.end()
+        return row + 1, 0
+    row += 1
+    if row < len(doc.rows):
+        keyword = _TITLE_TENTANG_PATTERN.match(doc.row_text(row))
+        if keyword:
+            if keyword.end() < len(doc.row_text(row)):
+                return row, keyword.end()
+            return row + 1, 0
+    return row, 0
+
+
+def _finish_title_block(doc: _DocumentText, block: dict, first_row: int, tentang_row: int, tentang_offset: int) -> dict:
+    """Lengkapi blok judul: "tentang" sampai baris sebelum penanda akhir judul (DENGAN RAHMAT, Menimbang, ...)."""
+    first_page = doc.rows[first_row][2]
+    end_row = tentang_row
+    while (
+        end_row < len(doc.rows)
+        and end_row - first_row < METADATA_TITLE_MAX_ROWS
+        and doc.rows[end_row][2] == first_page
+        and not _TITLE_END_PATTERN.match(doc.row_text(end_row))
+    ):
+        end_row += 1
+    if end_row > tentang_row:
+        block["tentang"] = (doc.rows[tentang_row][0] + tentang_offset, doc.rows[end_row - 1][1])
+    block["end"] = doc.rows[max(end_row - 1, first_row)][1]
+    return block
 
 
 def _find_title_block(doc: _DocumentText) -> Optional[dict]:
     """
-    Blok judul di halaman pertama: baris jenis peraturan (diikuti baris
-    "NOMOR ..." dalam 3 baris), sampai baris sebelum "DENGAN RAHMAT" /
-    "PRESIDEN REPUBLIK INDONESIA," / "Menimbang". Kop "PRESIDEN / REPUBLIK
-    INDONESIA" tanpa koma di atas judul (UU 10/1994) dan header LN (UU 3/2022)
-    dilewati karena bukan baris jenis. Return posisi karakter tiap bagian.
+    Blok judul di halaman pertama: baris jenis peraturan yang memuat nomor
+    sendiri (_INLINE_TITLE_PATTERNS) atau diikuti baris "NOMOR ..." dalam 3
+    baris, sampai baris sebelum "DENGAN RAHMAT" / "PRESIDEN REPUBLIK
+    INDONESIA," / "Menimbang". Kop "PRESIDEN / REPUBLIK INDONESIA" tanpa koma
+    di atas judul (UU 10/1994) dan header LN (UU 3/2022) dilewati karena bukan
+    baris jenis. Kalau jenis tidak dikenali sama sekali (salah baca OCR),
+    dicoba cadangan _FALLBACK_INLINE_TITLE_PATTERN / baris "NOMOR x TAHUN y"
+    dengan baris di atasnya sebagai jenis. Return posisi karakter tiap bagian.
     """
     if not doc.rows:
         return None
     first_page = doc.rows[0][2]
-    for i, (row_start, row_end, page) in enumerate(doc.rows):
-        if page != first_page:
-            break
+    page_rows = [i for i, row in enumerate(doc.rows) if row[2] == first_page]
+    for i in page_rows:
+        row_start = doc.rows[i][0]
         row = doc.row_text(i)
-        bphn = _BPHN_TITLE_PATTERN.match(row)
-        nomor_row = None
-        if not bphn:
-            if not _JENIS_ROW_PATTERN.match(row):
-                continue
-            nomor_row = next(
-                (j for j in range(i + 1, min(i + 4, len(doc.rows))) if _TITLE_NOMOR_PATTERN.match(doc.row_text(j))),
-                None,
-            )
-            if nomor_row is None:
-                continue
-
         block = {"start": row_start}
-        if bphn:
-            block["jenis"] = (row_start + bphn.start("jenis"), row_start + bphn.end("jenis"))
-            block["nomor"] = (row_start + bphn.start("nomor"), row_start + bphn.end("nomor"))
-            block["tahun"] = (row_start + bphn.start("tahun"), row_start + bphn.end("tahun"))
-            tentang_row, tentang_offset = i + 1, 0
-        else:
-            block["jenis"] = (row_start, doc.rows[nomor_row - 1][1])
-            nomor_start = doc.rows[nomor_row][0]
-            match = _TITLE_NOMOR_PATTERN.match(doc.row_text(nomor_row))
-            block["nomor"] = (nomor_start + match.start("nomor"), nomor_start + match.end("nomor"))
-            if match.group("tahun"):
-                block["tahun"] = (nomor_start + match.start("tahun"), nomor_start + match.end("tahun"))
-            else:
-                year = re.search(r"(?:18|19|20)\d{2}$", match.group("nomor"))
-                if year:
-                    block["tahun"] = (block["nomor"][0] + year.start(), block["nomor"][1])
-            tentang_row, tentang_offset = nomor_row + 1, 0
-            if tentang_row < len(doc.rows):
-                tentang = _TITLE_TENTANG_PATTERN.match(doc.row_text(tentang_row))
-                if tentang:
-                    tentang_offset = tentang.end()
-                    if tentang_offset == len(doc.row_text(tentang_row)):
-                        tentang_row, tentang_offset = tentang_row + 1, 0
+        inline = next((m for m in (p.match(row) for p in _INLINE_TITLE_PATTERNS) if m), None)
+        if inline:
+            block["jenis"] = (row_start + inline.start("jenis"), row_start + inline.end("jenis"))
+            _set_nomor_tahun(block, row_start, inline)
+            return _finish_title_block(doc, block, i, *_tentang_start(doc, i, inline.end()))
+        if not _JENIS_ROW_PATTERN.match(row):
+            continue
+        nomor_row = next(
+            (j for j in range(i + 1, min(i + 4, len(doc.rows))) if _TITLE_NOMOR_PATTERN.match(doc.row_text(j))),
+            None,
+        )
+        if nomor_row is None:
+            continue
+        block["jenis"] = (row_start, doc.rows[nomor_row - 1][1])
+        match = _TITLE_NOMOR_PATTERN.match(doc.row_text(nomor_row))
+        _set_nomor_tahun(block, doc.rows[nomor_row][0], match)
+        return _finish_title_block(doc, block, i, *_tentang_start(doc, nomor_row, match.end()))
 
-        end_row = tentang_row
-        while (
-            end_row < len(doc.rows)
-            and end_row - i < METADATA_TITLE_MAX_ROWS
-            and doc.rows[end_row][2] == first_page
-            and not _TITLE_END_PATTERN.match(doc.row_text(end_row))
-        ):
-            end_row += 1
-        if end_row > tentang_row:
-            block["tentang"] = (doc.rows[tentang_row][0] + tentang_offset, doc.rows[end_row - 1][1])
-        block["end"] = doc.rows[end_row - 1][1] if end_row > i else row_end
-        return block
+    for i in page_rows[:METADATA_FALLBACK_TITLE_ROWS]:
+        row_start = doc.rows[i][0]
+        row = doc.row_text(i)
+        inline = _FALLBACK_INLINE_TITLE_PATTERN.match(row)
+        if inline:
+            block = {"start": row_start, "jenis": (row_start + inline.start("jenis"), row_start + inline.end("jenis"))}
+            _set_nomor_tahun(block, row_start, inline)
+            return _finish_title_block(doc, block, i, *_tentang_start(doc, i, inline.end()))
+        match = _TITLE_NOMOR_PATTERN.match(row)
+        if match and match.group("tahun"):
+            first = i - 1 if i > page_rows[0] else i
+            block = {"start": doc.rows[first][0]}
+            if first < i:
+                block["jenis"] = (doc.rows[first][0], doc.rows[first][1])
+            _set_nomor_tahun(block, row_start, match)
+            return _finish_title_block(doc, block, first, *_tentang_start(doc, i, match.end()))
     return None
+
+
+def _is_signature_mark(text: str) -> bool:
+    """"ttd." atau placeholder tanda tangan elektronik satu glyph ("Д", "Ѽ" - Permen 2024-2025)."""
+    return bool(_TTD_PATTERN.match(text)) or len(text) <= 2
+
+
+def _looks_like_name(text: str) -> bool:
+    letters = [ch for ch in text if ch.isalpha()]
+    return len(letters) >= 2 and sum(ch.isupper() for ch in letters) / len(letters) >= 0.7
+
+
+def _split_signer(doc: _DocumentText, rows: list, normal_gap: Optional[float]) -> tuple:
+    """
+    (baris jabatan, baris nama) dari baris setelah "pada tanggal". Kalau ada
+    "ttd."/placeholder setelah baris jabatan, semua baris sebelum tanda itu
+    adalah jabatan (hukumonline UU 10/1967: "PRESIDIUM KABINET AMPERA, /
+    SEKRETARIS, / BRIG. JEN. T.N.I / Ttd. / SUDHARMONO S.H."). Tanpa tanda
+    itu, jabatan berakhir di baris berakhiran "," / "." atau sebelum ruang
+    tanda tangan (lihat METADATA_SIGNER_GAP_RATIO); baris dalam kurung
+    "(PEMANGKU DJABATAN SEMENTARA)" (UU 12/1950) tetap bagian jabatan.
+    """
+    content_seen = False
+    for k, (_, text) in enumerate(rows):
+        if _is_signature_mark(text):
+            if content_seen:
+                jabatan = [j for j, t in rows[:k] if not _is_signature_mark(t)][-4:]
+                name = next(((j, t) for j, t in rows[k + 1:] if not _is_signature_mark(t)), None)
+                return jabatan, name[0] if name and _looks_like_name(name[1]) else None
+        else:
+            content_seen = True
+
+    jabatan_rows, jabatan_done = [], False
+    for j, text in rows:
+        if _is_signature_mark(text):
+            continue
+        if jabatan_done and text.startswith("(") and text.endswith(")"):
+            jabatan_rows.append(j)
+            continue
+        if not jabatan_done and jabatan_rows and normal_gap is not None:
+            gap = doc.row_gap(jabatan_rows[-1], j)
+            height = doc.row_spans[j][1] - doc.row_spans[j][0]
+            jabatan_done = gap is not None and gap > normal_gap + METADATA_SIGNER_GAP_RATIO * height
+        if not jabatan_done:
+            jabatan_rows.append(j)
+            jabatan_done = text.endswith((",", ".")) or len(jabatan_rows) == 3
+            continue
+        return jabatan_rows, j if _looks_like_name(text) else None
+    return jabatan_rows, None
 
 
 def _find_signature(doc: _DocumentText, anchor_pattern, start: int, end: Optional[int] = None) -> Optional[dict]:
     """
     Blok tanda tangan pertama setelah `start`: baris anchor ("Disahkan di
-    Jakarta"), "pada tanggal ..." dalam 2 baris, lalu jabatan (sampai baris
-    berakhiran "," atau "."), "ttd." (opsional), dan nama. Hanya penandatangan
-    pertama yang diambil (uu4-1955 juga ditandatangani "Menteri Keuangan, ttd.
-    ONG ENG DIE.").
+    Jakarta"), "pada tanggal ..." dalam 2 baris, lalu jabatan, "ttd."
+    (opsional), dan nama (lihat _split_signer). Hanya penandatangan pertama
+    yang diambil (uu4-1955 juga ditandatangani "Menteri Keuangan, ttd. ONG
+    ENG DIE."). Kalau "pada tanggal" tidak diikuti tanggal yang terbaca,
+    `block["tanggal"]` berisi sisa barisnya (bisa kosong).
     """
     for anchor in anchor_pattern.finditer(doc.text, start, end if end is not None else len(doc.text)):
         anchor_row = doc.row_index(anchor.start())
-        last_row = min(anchor_row + 2, len(doc.rows) - 1)
-        tanggal = _TANGGAL_PATTERN.search(doc.text, anchor.start(), doc.rows[last_row][1])
+        window_end = doc.rows[min(anchor_row + 2, len(doc.rows) - 1)][1]
+        tanggal = _TANGGAL_PATTERN.search(doc.text, anchor.start(), window_end) or _TANGGAL_RAW_PATTERN.search(
+            doc.text, anchor.start(), window_end
+        )
         if not tanggal:
             continue
         block = {"start": anchor.start(), "tanggal": tanggal.span("tanggal")}
         if anchor.group("tempat"):
             block["tempat"] = anchor.span("tempat")
 
-        jabatan_rows, name_row, jabatan_done = [], None, False
-        row = doc.row_index(tanggal.end())
+        row = doc.row_index(tanggal.end("tanggal"))
+        # Jarak baris normal di blok ini: anchor -> "pada tanggal".
+        normal_gap = doc.row_gap(anchor_row, row) if row != anchor_row else None
+        rows = []
         for j in range(row + 1, min(row + 1 + METADATA_SIGNER_MAX_ROWS, len(doc.rows))):
             text = doc.row_text(j).strip()
             if _PENETAPAN_ANCHOR.match(text) or _PENGUNDANGAN_ANCHOR.match(text):
                 break
-            if _TTD_PATTERN.match(text):
-                jabatan_done = bool(jabatan_rows)
-                continue
-            if not jabatan_done:
-                jabatan_rows.append(j)
-                jabatan_done = text.endswith((",", ".")) or len(jabatan_rows) == 3
-                continue
-            letters = [ch for ch in text if ch.isalpha()]
-            if len(letters) >= 2 and sum(ch.isupper() for ch in letters) / len(letters) >= 0.7:
-                name_row = j
-            break
+            rows.append((j, text))
+        jabatan_rows, name_row = _split_signer(doc, rows, normal_gap)
         if jabatan_rows:
             block["jabatan"] = (doc.rows[jabatan_rows[0]][0], doc.rows[jabatan_rows[-1]][1])
         if name_row is not None:
@@ -2039,11 +2239,16 @@ def detect_metadata(pages: list) -> list:
         return found[key]
 
     def mismatch(group, label, span, value, expected, detail):
+        # Di halaman OCR selisihnya lebih mungkin salah baca ("2O2S", "NOMOR 2S")
+        # daripada kesalahan dokumen: tetap dilaporkan, tapi REVIEW.
+        status = "HIGH"
+        if doc.is_ocr(span[0]):
+            status, detail = "REVIEW", f"{detail} (halaman OCR: mungkin salah baca)"
         page, rects = doc.locate(*span)
         issues.append(
             MetadataField(
                 "mismatch", label, group, value=value, normalized=expected, page=page, bboxes=rects,
-                status="HIGH", category=METADATA_MISMATCH, detail=detail,
+                status=status, category=METADATA_MISMATCH, detail=detail,
             )
         )
 
@@ -2052,29 +2257,48 @@ def detect_metadata(pages: list) -> list:
     if title:
         search_from = title["end"]
         put("judul", (title["start"], title["end"]))
-        jenis_text = _clean_value(text[slice(*title["jenis"])])
-        put("jenis", title["jenis"], normalized=_jenis_code(jenis_text))
-        put("nomor", title["nomor"], normalized=_normalize_nomor(text[slice(*title["nomor"])]))
+        if "jenis" in title:
+            jenis = put("jenis", title["jenis"])
+            jenis.normalized = _jenis_code(jenis.value)
+            if not jenis.normalized:
+                jenis.detail = "jenis peraturan tidak dikenali (cek ejaan/hasil OCR)"
+        title_ocr = doc.is_ocr(title["start"])
+        put("nomor", title["nomor"], normalized=_normalize_nomor(text[slice(*title["nomor"])], title_ocr))
         if "tahun" in title:
             put("tahun", title["tahun"])
         if "tentang" in title:
             put("tentang", title["tentang"])
 
-    penetapan = _find_signature(doc, _PENETAPAN_ANCHOR, search_from)
+    # Penetapan tidak boleh berada setelah blok pengundangan dokumen utama: UU
+    # 7/2023 (sah tanpa tanda tangan Presiden) memuat Perpu di Lampiran-nya,
+    # dan "Ditetapkan di" pertama yang ditemukan adalah milik Perpu itu.
+    first_pengundangan = _find_signature(doc, _PENGUNDANGAN_ANCHOR, search_from)
+    penetapan = _find_signature(
+        doc, _PENETAPAN_ANCHOR, search_from, first_pengundangan["end"] if first_pengundangan else None
+    )
     pengundangan = _find_signature(doc, _PENGUNDANGAN_ANCHOR, penetapan["start"] if penetapan else search_from)
     dates = {}
+    missing_detail = {}  # field -> (status, keterangan) kalau tidak ditemukan
     for prefix, block in (("penetapan", penetapan), ("pengundangan", pengundangan)):
         if not block:
             continue
         if "tempat" in block:
             put(f"tempat_{prefix}", block["tempat"])
         tanggal_text = _clean_value(text[slice(*block["tanggal"])])
-        parsed = _parse_tanggal(tanggal_text)
-        field = put(f"tanggal_{prefix}", block["tanggal"], normalized=parsed.isoformat() if parsed else "")
-        if parsed:
-            dates[prefix] = (parsed, block["tanggal"])
+        if not any(ch.isdigit() for ch in tanggal_text):
+            # Placeholder tanda tangan elektronik ("Д") atau kosong: tanggal belum terisi.
+            missing_detail[f"tanggal_{prefix}"] = (
+                "REVIEW", f"'pada tanggal' tanpa tanggal{f' (terbaca {tanggal_text!r})' if tanggal_text else ''}"
+            )
         else:
-            mismatch(field.group, field.label, block["tanggal"], tanggal_text, "", "tanggal atau nama bulan tidak valid")
+            parsed = _parse_tanggal(tanggal_text, ocr=doc.is_ocr(block["tanggal"][0]))
+            field = put(f"tanggal_{prefix}", block["tanggal"], normalized=parsed.isoformat() if parsed else "")
+            if parsed:
+                dates[prefix] = (parsed, block["tanggal"])
+            else:
+                mismatch(
+                    field.group, field.label, block["tanggal"], tanggal_text, "", "tanggal atau nama bulan tidak valid"
+                )
         if "jabatan" in block or "nama" in block:
             parts = [_clean_value(text[slice(*block[part])]) for part in ("jabatan", "nama") if part in block]
             span = (block.get("jabatan", block.get("nama"))[0], block.get("nama", block.get("jabatan"))[1])
@@ -2109,25 +2333,72 @@ def detect_metadata(pages: list) -> list:
         parsed, span = dates["pengundangan"]
         put("tahun_pengundangan", span, value=str(parsed.year))
     tln = _TLN_PATTERN.search(text, after_signature) or _HEADER_TLN_PATTERN.search(text, 0, header_end)
+    # Dokumen Penjelasan saja (TLN): nomor TLN dan rujukan LN ada di header hal. 1.
+    header = text[:header_end]
+    is_penjelasan_only = bool(re.search(r"^PENJELASAN\b", header, re.M))
+    is_lampiran_only = bool(re.search(r"^LAMPIRAN\b", header, re.M))
+    if is_penjelasan_only:
+        tln = tln or _HEADER_TLN_NO_PATTERN.search(text, 0, header_end)
+        reference = _HEADER_LN_REFERENCE_PATTERN.search(text, 0, header_end)
+        if reference and not ln:
+            ln = reference
+            put("nomor_ln", ln.span("nomor"), normalized=_normalize_nomor(ln.group("nomor")))
+            put("tahun_pengundangan", ln.span("tahun"))
     if tln:
         put("nomor_tln", tln.span("nomor"), normalized=_normalize_nomor(tln.group("nomor")))
+
+    # Alasan sah blok tanda tangan tidak ada: field-nya opsional (INFO), bukan masalah.
+    signature_fields = {
+        "penetapan": ("tempat_penetapan", "tanggal_penetapan", "pejabat_penetapan"),
+        "pengundangan": ("tanggal_pengundangan", "pejabat_pengundangan"),
+    }
+    reasons = {}
+    if is_penjelasan_only or is_lampiran_only:
+        kind = "Penjelasan" if is_penjelasan_only else "Lampiran"
+        reasons = {part: f"dokumen {kind} saja, tanpa blok tanda tangan" for part in signature_fields}
+    else:
+        if not penetapan and _UNSIGNED_UU_PATTERN.search(text):
+            reasons["penetapan"] = "sah tanpa tanda tangan Presiden (Pasal 20 ayat (5) UUD 1945)"
+        if not pengundangan and _NOT_PROMULGATED_PATTERN.search(text):
+            reasons["pengundangan"] = "tidak diundangkan: mulai berlaku pada tanggal ditetapkan"
+    for part, reason in reasons.items():
+        if (part == "penetapan" and penetapan) or (part == "pengundangan" and pengundangan):
+            continue
+        for key in signature_fields[part]:
+            missing_detail.setdefault(key, ("INFO", reason))
 
     # --- Cek konsistensi ---
     if title:
         expected = {
-            "jenis": found["jenis"].normalized,
+            "jenis": found["jenis"].normalized if "jenis" in found else "",
             "nomor": found["nomor"].normalized,
             "tahun": found["tahun"].value if "tahun" in found else "",
         }
+        # Peraturan yang dirujuk di "tentang" (mis. Perpu yang ditetapkan menjadi UU,
+        # uu2-2015 / UU 7/2023) boleh punya Penjelasan/Lampiran sendiri di dokumen ini.
+        tentang_text = found["tentang"].value if "tentang" in found else ""
+        referenced = {
+            (_normalize_nomor(m.group(1)), m.group(2))
+            for m in re.finditer(r"NOMOR\s+([\w./-]+?)\.?\s+TAHUN\s+(\d{4})", tentang_text, re.I)
+        }
         for pattern, where in ((_PENJELASAN_PATTERN, "Penjelasan"), (_LAMPIRAN_PATTERN, "Lampiran")):
             for match in pattern.finditer(text, search_from):
+                ocr = title_ocr or doc.is_ocr(match.start())
+                row = doc.row_index(match.start())
+                # Contoh format di Lampiran UU 12/2011 ("Contoh:" / "PENJELASAN ATAS ... NOMOR 3 TAHUN 2011").
+                if row and "contoh" in doc.row_text(row - 1).lower():
+                    continue
                 actual = {
                     "jenis": _jenis_code(match.group("jenis")),
-                    "nomor": _normalize_nomor(match.group("nomor")),
+                    "nomor": _normalize_nomor(match.group("nomor"), ocr),
                     "tahun": match.group("tahun"),
                 }
+                if (actual["nomor"], actual["tahun"]) in referenced:
+                    continue
+                expected_nomor = _normalize_nomor(found["nomor"].value, ocr)
                 for part, label in (("jenis", "Jenis"), ("nomor", "Nomor"), ("tahun", "Tahun")):
-                    if actual[part] and expected[part] and actual[part] != expected[part]:
+                    wanted = expected_nomor if part == "nomor" else expected[part]
+                    if actual[part] and wanted and actual[part] != wanted:
                         mismatch(
                             "IDENTITAS", f"{label} ({where})", match.span(part), _clean_value(match.group(part)),
                             expected[part], f"judul {where} berbeda dengan judul peraturan ({expected[part]})",
@@ -2166,12 +2437,8 @@ def detect_metadata(pages: list) -> list:
         if key in found:
             fields.append(found[key])
         else:
-            fields.append(
-                MetadataField(
-                    key, label, group, status="REVIEW" if required else "INFO", category=METADATA_MISSING,
-                    detail="tidak ditemukan",
-                )
-            )
+            status, detail = missing_detail.get(key, ("REVIEW" if required else "INFO", "tidak ditemukan"))
+            fields.append(MetadataField(key, label, group, status=status, category=METADATA_MISSING, detail=detail))
     return fields + issues
 
 
