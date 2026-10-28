@@ -182,13 +182,17 @@ class TypoDetectorTest(unittest.TestCase):
                 "document_dictionary_words": sorted(vocabulary & self.dict_set)}
 
     def test_review_nama_diri_tidak_terkonfirmasi(self):  # UU 3/2022 "Kutai Kartanegara"
-        categories = self._document_categories("kutai", "kartanegara", "kabupaten", "dan")
+        # Tanpa leksikon korpus dan gazetteer: rantai kata kapital setelah "Kabupaten".
+        categories = {**self._document_categories("kutai", "kartanegara", "kabupaten", "dan"),
+                      "corpus": set(), "wilayah": set()}
         words = [_word(t, word=i) for i, t in enumerate(("Kabupaten", "Kutai", "Kartanegara", "dan"))]
         result = td.classify_word("Kartanegara", self.dict_set, self.dict_list, self.stemmer, categories, words, 2)
-        self.assertEqual((result["category"], result["status"]), (td.UNVERIFIED_CATEGORY, "INFO"))
+        self.assertEqual((result["category"], result["status"]), (td.PROPER_NAME_CATEGORY, "INFO"))
         candidate = td.TypoCandidate("x.pdf", 1, "Kartanegara", result["suggestion"], 90.9, (0, 0, 1, 1),
                                      1, 1, 2, result["status"], category=result["category"])
         self.assertFalse(td._is_highlighted(candidate, show_ocr_noise=False))
+        # Dengan leksikon korpus V2 (muncul di banyak dokumen lintas tahun): valid.
+        self.assertIsNone(self.classify("Kartanegara"))
 
     def test_review_typo_terkonfirmasi_dokumen(self):  # UU 10/1994 "dengann", UU 7/1999 "angaran"
         categories = self._document_categories("dengan", "anggaran", "rencana")
@@ -349,6 +353,85 @@ class TypoDetectorTest(unittest.TestCase):
         }
         for stem, year in cases.items():
             self.assertEqual(td.detect_document_year(Path(f"{stem}.pdf"), []), year, stem)
+
+
+class KosakataV2Test(unittest.TestCase):
+    """Wordlist Inggris, leksikon korpus, nama diri, dan typo kata umum (V2 fase 1-3)."""
+
+    @classmethod
+    def setUpClass(cls):
+        dictionary = ROOT / "dictionary"
+        cls.dict_set, cls.dict_list, cls.categories = td.load_dictionary_with_categories(
+            dictionary / "kbbi.csv", dictionary / "legal_terms.txt", dictionary
+        )
+        cls.stemmer = td.KbbiStemmer(cls.dict_set)
+
+    def classify(self, raw_word, words=None, index=0, categories=None, **kwargs):
+        return td.classify_word(raw_word, self.dict_set, self.dict_list, self.stemmer,
+                                categories or self.categories, words, index, **kwargs)
+
+    def _document(self, *texts, counts=None):
+        """(words, categories) untuk satu kalimat dokumen."""
+        words = [_word(t, word=i) for i, t in enumerate(texts)]
+        vocabulary = {td.normalize_word(t) for t in texts}
+        categories = {**self.categories, "document_vocabulary": vocabulary,
+                      "document_dictionary_words": sorted(vocabulary & self.dict_set),
+                      "document_token_counts": counts or {w: 1 for w in vocabulary}}
+        return words, categories
+
+    def test_kata_inggris_jadi_foreign(self):  # Perpres 2024 "belanja online"
+        for word in ("online", "Government", "cooperation", "cost-accounting"):
+            self.assertEqual(self.classify(word)["category"], "FOREIGN_TERM", word)
+
+    def test_akhiran_inggris_tidak_menyembunyikan_typo(self):  # UU 1/2026 "banyal", "tangal"
+        for word in ("banyal", "tangal", "fatsal"):
+            result = self.classify(word)
+            self.assertTrue(result is None or result["category"] != "FOREIGN_TERM", (word, result))
+
+    def test_kata_inggris_dekat_kata_umum_bukan_foreign(self):  # "mobile" vs "mobil"
+        self.assertNotEqual(self.classify("mobile")["category"], "FOREIGN_TERM")
+        words, categories = self._document("jaringan", "mobile", "broadband", "4G")
+        self.assertEqual(self.classify("mobile", words, 1, categories)["category"], "FOREIGN_TERM")
+
+    def test_kalimat_inggris_hanya_csv(self):  # naskah perjanjian dua bahasa
+        words, categories = self._document("the", "treaty", "of", "friendship", "and", "cooperation")
+        result = self.classify("friendship", words, 3, categories)
+        self.assertEqual(result["category"], "FOREIGN_TERM")
+        self.assertIs(result["highlight"], False)
+        # istilah asing di tengah kalimat Indonesia tetap ditandai
+        words, categories = self._document("melalui", "sistem", "matchmaking", "pembiayaan", "daerah")
+        self.assertNotIn("highlight", self.classify("online", words, 2, categories))
+
+    def test_leksikon_korpus(self):  # muncul di banyak dokumen lintas tahun
+        for word in ("royong", "habibie", "satyalancana", "bolaang"):
+            self.assertIsNone(self.classify(word), word)
+        # typo yang berulang lintas dokumen tidak masuk leksikon korpus
+        terms = self.categories["corpus"]
+        for typo in ("negera", "pelaksanaanya", "tangal", "lndonesia", "intemasional", "fresiden"):
+            self.assertNotIn(typo, terms)
+
+    def test_nama_geografis(self):  # Perpres 3/2012 "Long Midang", PP 1992 "Kecamatan Kadur"
+        words, categories = self._document("PKSN", "Long", "Midang", "dan")
+        self.assertEqual(self.classify("Midang", words, 2, categories)["category"], td.PROPER_NAME_CATEGORY)
+        words, categories = self._document("membentuk", "Kecamatan", "Kadur", "di")
+        self.assertEqual(self.classify("Kadur", words, 2, categories)["category"], td.PROPER_NAME_CATEGORY)
+
+    def test_typo_di_dalam_nama_tetap_typo(self):  # UU 1996 "Kotamadya Daserah", PP 1992 "Wilayah Kccamatan"
+        for texts, index in ((("Kotamadya", "Daserah", "Tingkat", "II"), 1), (("Wilayah", "Kccamatan", "Pakem"), 1)):
+            words, categories = self._document(*texts)
+            result = self.classify(texts[index], words, index, categories)
+            self.assertEqual(result["category"], "TYPO", texts)
+
+    def test_typo_kata_umum_tidak_terkonfirmasi(self):  # UU 1997 "dnegan", UU 1999 "Thaun"
+        words, categories = self._document("diancam", "dnegan", "pidana")
+        result = self.classify("dnegan", words, 1, categories)
+        self.assertEqual((result["category"], result["status"], result["suggestion"]), ("TYPO", "REVIEW", "dengan"))
+        # berulang di dokumen (nama tempat di tabel) atau dokumen ejaan lama: tetap UNVERIFIED
+        words, categories = self._document("Bontang", "Sangata", "Simpang", counts={"sangata": 12})
+        self.assertEqual(self.classify("Sangata", words, 1, categories)["category"], td.UNVERIFIED_CATEGORY)
+        words, categories = self._document("diancam", "dnegan", "pidana")
+        result = self.classify("dnegan", words, 1, categories, historical_era=True)
+        self.assertEqual(result["category"], td.UNVERIFIED_CATEGORY)
 
 
 def _page_from_lines(page_number, lines):

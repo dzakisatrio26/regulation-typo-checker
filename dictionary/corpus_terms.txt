@@ -1,33 +1,361 @@
-# Leksikon korpus: token yang muncul di >= 3 dokumen berbeda (30 PDF).
-# Dibuat otomatis oleh typoDetectorV0.0.py --build-corpus-lexicon.
-# Dikelompokkan per df (jumlah dokumen yang memuat token), dari yang paling sering.
-# sumber: UU 5-1965.pdf
-# sumber: UU Nomor 8 Tahun 1960.pdf
-# sumber: uu2-1982.pdf
-# sumber: uu15-1999.pdf
-# sumber: 137. UU Nomor 22 Tahun 1953.pdf
-# sumber: UU No. 12 Tahun 1958.pdf
-# sumber: uu2-2006.pdf
-# sumber: uu13-2019pjl.pdf
-# sumber: UU 11 Tahun 1994.pdf
-# sumber: uu7-2016pjl.pdf
-# sumber: UU Nomor 7 Tahun 2003.pdf
-# sumber: uu39-2007.pdf
-# sumber: uu5-1981.pdf
-# sumber: UU No 21 Tahun 1958.pdf
-# sumber: uu9-2010pjl.pdf
-# sumber: UU Nomor 17 Tahun 1992.pdf
-# sumber: UU Nomor 18 Tahun 1952.pdf
-# sumber: uu45-2007.pdf
-# sumber: uu6-2004.pdf
-# sumber: uu11-2016pjl.pdf
-# sumber: uu7-1999.pdf
-# sumber: uu51-2009pjl.pdf
-# sumber: UU Nomor 37 Tahun 2003.pdf
-# sumber: UU Nomor 5 Tahun 1971.pdf
-# sumber: UU No 76 Tahun  1958.pdf
-# sumber: UU Nomor 35 Tahun 1948.pdf
-# sumber: UU0392008.pdf
-# sumber: uu17-1946.pdf
-# sumber: UU No 32 Tahun 1958.pdf
-# sumber: UU Nomor 5 Tahun 2002.pdf
+# Leksikon korpus: token tak dikenal dictionary dengan doc_freq >= 3, muncul di
+# >= 3 tahun berbeda, dan tidak berjarak satu huruf dari kata umum korpus.
+# Sumber: corpus_lexicon.csv (5907 PDF native dari D:\STEALIEN\project verificator\Peraturan_0911 (UU, PP, PERPRES); build_corpus_lexicon.py).
+# Dibuat otomatis oleh build_corpus_lexicon.py; dikelompokkan per doc_freq.
+
+# --- df=243 ---
+ichsan
+
+# --- df=156 ---
+habibie
+
+# --- df=133 ---
+royong
+
+# --- df=109 ---
+hamid
+
+# --- df=57 ---
+pasca
+
+# --- df=55 ---
+sapto
+
+# --- df=42 ---
+kompartimen
+
+# --- df=37 ---
+likuidatur
+
+# --- df=32 ---
+panca
+
+# --- df=29 ---
+leimena
+satyalancana
+
+# --- df=26 ---
+sapta
+seyogyanya
+
+# --- df=25 ---
+islamic
+
+# --- df=21 ---
+bolaang
+kontrole
+
+# --- df=19 ---
+mulya
+sinergitas
+
+# --- df=18 ---
+purna
+
+# --- df=17 ---
+besluit
+passiva
+
+# --- df=16 ---
+boven
+insidentil
+ratih
+
+# --- df=15 ---
+brantas
+london
+prinsipiil
+sangihe
+siantar
+
+# --- df=14 ---
+bhakti
+muaro
+murti
+satya
+
+# --- df=13 ---
+dahana
+krosok
+yamin
+yapen
+
+# --- df=12 ---
+pakarya
+
+# --- df=11 ---
+bantul
+fak-fak
+kawedanaan
+keerom
+leste
+linggau
+matrik
+pippa
+
+# --- df=10 ---
+bolango
+eksekutip
+gulden
+kartanegara
+kasimo
+kombi
+konsekwen
+konsekwensi
+talud
+
+# --- df=9 ---
+ambien
+beleg
+likwiditas
+nauli
+sampit
+tobing
+tokyo
+
+# --- df=8 ---
+bhanda
+canada
+intelejen
+kontinjensi
+kumkm
+lanal
+nanga
+priuk
+rappang
+tripang
+usdek
+
+# --- df=7 ---
+andere
+asabri
+bantaeng
+cengkareng
+grogol
+humbang
+ilaga
+inisiatip
+karno
+lapindo
+lumpsum
+malintang
+mapia
+nagan
+nautis
+nazhir
+ngurah
+parama
+plafond
+sindangsari
+
+# --- df=6 ---
+angkola
+ba-bun
+bangli
+basel
+batee
+bhayang
+biologik
+diniyah
+djojo
+elektrikal
+justeru
+kwala
+masni
+mulyo
+phisik
+prafi
+progo
+prosentasi
+repeta
+spesialistik
+topograpi
+ummat
+
+# --- df=5 ---
+ahmad
+arfak
+bankwet
+birma
+dekon
+gaimana
+hydrografi
+kabun
+kahean
+kapitasi
+kardiovaskuler
+ke-dua
+konkordan
+krawang
+kyoto
+leusit
+luwuk
+mandiangin
+nadzir
+nasio
+natour
+ombai
+pekon
+premiks
+prothese
+refungsionalisasi
+rperpres
+sentralistik
+tourisme
+transponden
+universitit
+utomo
+virama
+wates
+
+# --- df=4 ---
+agats
+aimas
+beoga
+bingai
+bunyu
+ciawi
+eropah
+fabriek
+grogot
+haidh
+halite
+handil
+husada
+indien
+jabotabek
+kasiba
+katon
+kedurus
+kemtuk
+klender
+kroon
+kwantitatif
+labuha
+legislatip
+lombang
+mampang
+masamba
+mayeur
+miangas
+muntai
+nanggar
+napan
+nawang
+painan
+petro
+peukan
+preventip
+purbolinggo
+regres
+sampara
+sawiat
+seulawah
+syiah
+tarbiyah
+tello
+vitaal
+
+# --- df=3 ---
+advies
+aksebilitas
+amper
+amurang
+anggruk
+apothek
+arabia
+arbitrage
+argentine
+balige
+bangkinang
+batom
+bedug
+bibida
+binokuler
+braile
+bringin
+cakung
+canaan
+dalun
+di-mobilisasi
+doctorandus
+echinodermata
+empirik
+fayit
+ginjang
+grati
+halong
+intensip
+isobath
+karamat
+kareung
+kedak
+kolepon
+konto
+krayan
+kuncir
+kwalitatif
+kwarsa
+lakor
+landen
+lesti
+lirung
+lueng
+mammalia
+margo
+mendahara
+mengenyampingkan
+midai
+mutagenik
+negoro
+ngasinan
+nikasi
+pagersari
+pakanbaru
+pakkat
+pakue
+pante
+parung
+pertanggunganjawab
+pisces
+ploso
+problema
+ranto
+redeb
+rempang
+rka-kl
+sahung
+sambu
+sanur
+sausu
+selaparang
+senayan
+senopi
+serpong
+siabu
+sigli
+sikpi
+silima
+singosari
+siterdakwa
+sosio
+spesialitas
+sragi
+srinjing
+stabat
+subsisten
+supas
+suprastruktur
+talawi
+tangkit
+tantieme
+tehnika
+tembesi
+teratogenik
+tiong
+tondo
+tongkok
+torop
+ujong
+wasior
+widas

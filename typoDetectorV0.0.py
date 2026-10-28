@@ -8,6 +8,7 @@ Lihat typo_detector_v0.md untuk spesifikasi dasar (V0).
 
 import argparse
 import bisect
+import csv
 import io
 import os
 import re
@@ -106,7 +107,20 @@ STATIC_OCR_CONFUSIONS = {
 HISTORICAL_ERA_END_YEAR = 1972
 
 # Leksikon korpus: token yang muncul di >= N dokumen berbeda dianggap valid.
+# Untuk leksikon korpus penuh (build_corpus_lexicon.py), token juga harus muncul
+# di >= CORPUS_MIN_YEARS tahun berbeda: dokumen perubahan dan pelaksananya
+# menyalin teks yang sama, sehingga typo bisa berulang di beberapa dokumen
+# seangkatan ("pengetahuam" di 2 dokumen), tetapi jarang lintas tahun.
 CORPUS_MIN_DOCS = 3
+CORPUS_MIN_YEARS = 3
+# Kata dictionary yang muncul di >= N dokumen korpus dianggap "kata umum":
+# kata Inggris yang hanya berselisih satu huruf darinya ("mobile"/"mobil",
+# "bag"/"bagi") tidak otomatis dianggap istilah asing.
+COMMON_WORD_MIN_DOCS = 100
+# Kandidat tak terkonfirmasi yang berjarak satu huruf dari kata umum dianggap
+# typo, asalkan muncul paling banyak N kali di dokumen: typo jarang berulang
+# identik, nama tempat di tabel ("Sangata" 50x) berulang.
+COMMON_TYPO_MAX_REPEATS = 2
 
 HIGH_COLOR = (1, 0, 0)  # merah - kandidat typo kuat (confidence tinggi)
 REVIEW_COLOR = (1, 1, 0)  # kuning - confidence rendah, perlu review manual
@@ -159,6 +173,28 @@ SHOW_UNVERIFIED = False
 # interest", "the Islamic Corporation for the Development of"). Sengaja tanpa
 # "a": huruf "a" adalah penanda butir di regulasi ("huruf a dan huruf b").
 ENGLISH_FUNCTION_WORDS = {"the", "of", "and", "for", "in", "on", "to", "by", "with", "from", "or", "an", "at", "is"}
+# Istilah asing di dalam kalimat berbahasa Inggris (naskah perjanjian dua
+# bahasa) hanya dicatat di CSV: menandai setiap katanya hanya menambah noise.
+ENGLISH_PASSAGE_WINDOW = 3
+ENGLISH_PASSAGE_MIN_WORDS = 3
+
+# Nama diri (tempat, orang) yang tidak ada di KBBI: kandidat non-HIGH yang
+# ditulis berhuruf awal kapital dan dikenali sebagai nama dilaporkan
+# PROPER_NAME (INFO, hanya CSV). Kata HIGH tidak pernah dianggap nama, supaya
+# typo "Kabupaten Bandumg" tetap terlihat.
+PROPER_NAME_CATEGORY = "PROPER_NAME"
+# Kata penanda nama geografis: "Kabupaten Kutai Kartanegara", "Sungai Kelay",
+# "PKW Tanjung Redeb", "Long Midang". Rantai kata berhuruf kapital setelah
+# penanda (maks. GEO_CHAIN_MAX kata) dianggap bagian nama.
+GEO_CLASS_WORDS = {
+    "provinsi", "propinsi", "kabupaten", "kab", "kota", "kotamadya", "kotapraja", "kecamatan", "distrik",
+    "desa", "kelurahan", "dusun", "kampung", "nagari", "gampong", "sungai", "danau", "teluk", "pulau",
+    "kepulauan", "gunung", "pegunungan", "bukit", "tanjung", "muara", "kuala", "selat", "laut", "waduk",
+    "bendungan", "pelabuhan", "bandara", "bandar", "udara", "jalan", "jl", "pkw", "pksn", "pkn", "ws", "das",
+    "long", "nanga", "ujung", "tanah", "kawasan", "cagar", "alam", "taman", "wilayah", "daerah", "sub", "gosong",
+    "kali", "batang", "air", "lembah", "rawa",
+}
+GEO_CHAIN_MAX = 3
 ACRONYM_MAX_LENGTH = 6
 
 # Catatan margin: halaman PDF hasil diperlebar ke kanan, lalu tiap highlight
@@ -277,6 +313,8 @@ class TypoCandidate:
     # highlight per potongan, bukan satu kotak gabungan yang menutupi dua baris penuh.
     bboxes: tuple = ()
     field_label: str = ""  # nama field untuk kandidat metadata ("Nomor", "Pejabat penetapan", ...)
+    # False = hanya dicatat di CSV (mis. kata di dalam paragraf berbahasa Inggris).
+    highlight: bool = True
 
 
 class KbbiStemmer:
@@ -331,6 +369,27 @@ def _load_replacements(path: Path) -> dict:
     return replacements
 
 
+def _load_corpus_lexicon(path: Path) -> dict:
+    """
+    token -> (doc_freq, valid) dari corpus_lexicon.csv (build_corpus_lexicon.py);
+    {} kalau belum dibuat. valid = token dikenali dictionary + stemmer.
+    """
+    if not path.exists():
+        return {}
+    lexicon = {}
+    with open(path, encoding="utf-8", newline="") as f:
+        for row in csv.reader(f):
+            if not row or row[0].startswith("#") or row[0] == "token":
+                continue
+            lexicon[row[0]] = (int(row[1]), len(row) > 6 and row[6] == "1")
+    return lexicon
+
+
+def common_words(lexicon: dict) -> set:
+    """Kata valid (termasuk berimbuhan, "pelaksanaannya") yang muncul di >= COMMON_WORD_MIN_DOCS dokumen."""
+    return {token for token, (df, valid) in lexicon.items() if df >= COMMON_WORD_MIN_DOCS and int(valid)}
+
+
 def load_dictionary_with_categories(
     kbbi_path: Path, legal_terms_path: Path, dictionary_dir: Optional[Path] = None
 ):
@@ -343,6 +402,7 @@ def load_dictionary_with_categories(
     words.update(_load_word_file(kbbi_path))
     words.update(_load_word_file(legal_terms_path))
     dictionary_dir = dictionary_dir or kbbi_path.parent
+    corpus_lexicon = _load_corpus_lexicon(dictionary_dir / "corpus_lexicon.csv")
     categories = {
         "foreign": _load_word_file(dictionary_dir / "foreign_terms.txt"),
         "historical": _load_word_file(dictionary_dir / "historical_terms.txt"),
@@ -351,6 +411,13 @@ def load_dictionary_with_categories(
         # Hasil --build-corpus-lexicon: valid, tapi sengaja tidak masuk dict_list
         # supaya tidak pernah dipakai sebagai saran koreksi.
         "corpus": _load_word_file(dictionary_dir / "corpus_terms.txt"),
+        # SCOWL (build_english_words.py). Tidak digabung ke dictionary: hanya
+        # dipakai untuk mengenali istilah asing.
+        "english": _load_word_file(dictionary_dir / "english_words.txt"),
+        # Token nama wilayah administratif (build_wilayah.py), untuk PROPER_NAME.
+        "wilayah": _load_word_file(dictionary_dir / "wilayah.txt"),
+        "common": common_words(corpus_lexicon),
+        "common_df": {token: df for token, (df, _) in corpus_lexicon.items()},
     }
     return words, list(words), categories
 
@@ -908,6 +975,134 @@ def _looks_like_foreign_word(normalized: str) -> bool:
     )
 
 
+def _edits1(word: str) -> set:
+    """Semua string berjarak satu operasi (hapus, sisip, ganti, tukar bersebelahan) dari word."""
+    letters = "abcdefghijklmnopqrstuvwxyz"
+    splits = [(word[:i], word[i:]) for i in range(len(word) + 1)]
+    return (
+        {left + right[1:] for left, right in splits if right}
+        | {left + right[1] + right[0] + right[2:] for left, right in splits if len(right) > 1}
+        | {left + ch + right[1:] for left, right in splits if right for ch in letters}
+        | {left + ch + right for left, right in splits for ch in letters}
+    )
+
+
+def _is_english_word(normalized: str, categories: dict) -> bool:
+    """
+    Kata (atau setiap bagian kata bertanda hubung, "cost-accounting") ada di
+    wordlist Inggris, dan bukan salah ketik satu huruf dari kata Indonesia yang
+    umum di korpus: "mobile" (mobil) atau "tangle" (tanggal?) tetap diperiksa
+    sebagai typo, kecuali konteksnya asing (miring atau frasa Inggris).
+    """
+    english = categories["english"]
+    return all(part in english for part in normalized.split("-")) and not _near_common_word(normalized, categories)
+
+
+def _in_english_passage(words: Optional[list], index: int, categories: dict, dict_set: set, stemmer) -> bool:
+    """
+    Kata berada di kalimat berbahasa Inggris (naskah perjanjian, judul konvensi):
+    >= ENGLISH_PASSAGE_MIN_WORDS tetangga dalam jendela ENGLISH_PASSAGE_WINDOW
+    adalah kata fungsi Inggris atau kata wordlist Inggris yang bukan kata
+    Indonesia. Istilah asing di tengah kalimat Indonesia tidak termasuk.
+    """
+    if words is None or not categories["english"]:
+        return False
+    start = max(0, index - ENGLISH_PASSAGE_WINDOW)
+    count = 0
+    for item in words[start:index + ENGLISH_PASSAGE_WINDOW + 1]:
+        if item is words[index]:
+            continue
+        neighbour = normalize_word(item["text"])
+        if neighbour in ENGLISH_FUNCTION_WORDS or (
+            neighbour in categories["english"] and not _is_dictionary_valid(neighbour, dict_set, stemmer)
+        ):
+            count += 1
+    return count >= ENGLISH_PASSAGE_MIN_WORDS
+
+
+def _foreign_result(detail: str, words: Optional[list], index: int, categories: dict, dict_set: set, stemmer) -> dict:
+    result = {"suggestion": "", "similarity": 100.0, "status": "INFO", "category": "FOREIGN_TERM", "detail": detail}
+    if _in_english_passage(words, index, categories, dict_set, stemmer):
+        result["detail"] = f"{detail}; di dalam kalimat berbahasa Inggris (hanya CSV)"
+        result["highlight"] = False
+    return result
+
+
+def _is_capitalized(raw_word: str) -> bool:
+    core = _STRIP_PATTERN.sub("", raw_word)
+    return bool(core) and core[0].isupper()
+
+
+def _near_common_word(normalized: str, categories: dict) -> bool:
+    """
+    Berjarak satu huruf dari kata Indonesia yang umum di korpus ("negera" ->
+    negara), atau dua huruf untuk kata >= 8 huruf ("istimemewa" -> istimewa).
+    """
+    common = categories["common"]
+    for part in normalized.split("-"):
+        if len(part) >= 4 and not _edits1(part).isdisjoint(common):
+            return True
+        if len(part) >= 8 and process.extractOne(part, common, scorer=Levenshtein.distance, score_cutoff=2):
+            return True
+    return False
+
+
+def _name_evidence(raw_word: str, normalized: str, words: Optional[list], word_index: int, categories: dict) -> tuple:
+    """
+    (alasan penanda geografis atau "", ada di gazetteer wilayah) untuk token
+    berhuruf awal kapital: didahului kata penanda geografis, langsung atau
+    lewat rantai kata berhuruf kapital ("Kabupaten Kutai Kartanegara").
+    """
+    if not _is_capitalized(raw_word):
+        return "", False
+    geo_reason = ""
+    if words is not None:
+        for step in range(1, GEO_CHAIN_MAX + 1):
+            if word_index - step < 0:
+                break
+            previous_raw = words[word_index - step]["text"]
+            previous = normalize_word(previous_raw)
+            if previous in GEO_CLASS_WORDS:
+                geo_reason = f"nama geografis (setelah '{_STRIP_PATTERN.sub('', previous_raw)}')"
+                break
+            if not _is_capitalized(previous_raw):
+                break
+    return geo_reason, all(part in categories["wilayah"] for part in normalized.split("-"))
+
+
+def _proper_name_reason(
+    raw_word: str, normalized: str, words: Optional[list], word_index: int, categories: dict
+) -> str:
+    """
+    Alasan token berhuruf awal kapital dianggap nama diri, atau "":
+    - nama penandatangan dokumen ini (metadata);
+    - didahului kata penanda geografis (_name_evidence);
+    - token nama wilayah administratif.
+    Typo kata umum di dalam nama juga berhuruf kapital ("Kotamadya Daserah",
+    "Wilayah Kccamatan", desa "Negera" vs typo "Lembaran Negera"), jadi token
+    yang dekat dengan kata umum (_near_common_word) baru diterima kalau kedua
+    bukti terakhir terpenuhi sekaligus: "Long Midang" (bidang/sidang).
+    """
+    if not _is_capitalized(raw_word):
+        return ""
+    if normalized in categories["document_names"]:
+        return "nama penandatangan dokumen"
+    geo_reason, in_gazetteer = _name_evidence(raw_word, normalized, words, word_index, categories)
+    if geo_reason and in_gazetteer:
+        return f"{geo_reason}, nama wilayah administratif"
+    if _near_common_word(normalized, categories):
+        return ""
+    if geo_reason:
+        return geo_reason
+    return "nama wilayah administratif" if in_gazetteer else ""
+
+
+def _common_word_suggestion(normalized: str, categories: dict) -> str:
+    """Kata umum korpus berjarak satu huruf yang paling sering dipakai ("dnegan" -> dengan), atau ""."""
+    nearby = _edits1(normalized) & categories["common"]
+    return max(nearby, key=lambda word: (categories["common_df"].get(word, 0), word)) if nearby else ""
+
+
 def _context_text(words: list, index: int, window: int = CONTEXT_WINDOW) -> str:
     start = max(0, index - window)
     end = min(len(words), index + window + 1)
@@ -921,7 +1116,8 @@ def _has_foreign_context(
     Detect a local foreign/technical context without requiring a model: a
     neighbour is a listed foreign/technical term, an English function word
     ("of", "the"), or - when dict_set/stemmer are given - a non-dictionary word
-    that has English morphology ("development") or is printed in italics
+    that is in the English wordlist (English morphology such as "development"
+    when no wordlist is loaded) or is printed in italics
     ("Crude" in "[Indonesian Crude Price"). Both checks deliberately skip valid
     Indonesian words: "tanggal" (-al) and "garing" (-ing) once made the real
     typo "Paril" (April) look like part of an English phrase.
@@ -937,9 +1133,11 @@ def _has_foreign_context(
             return True
         # Minimal 4 huruf dan bukan angka Romawi: penanda butir miring "(iii)" di
         # sebelah typo asli "tekonologi" sempat membuatnya dianggap frasa asing.
+        english = categories.get("english")
+        looks_foreign = neighbour in english if english else _looks_like_foreign_word(neighbour)
         if (
             dict_set is not None
-            and (item.get("italic") or _looks_like_foreign_word(neighbour))
+            and (item.get("italic") or looks_foreign)
             and len(neighbour) >= 4
             and not _ROMAN_NUMERAL_PATTERN.fullmatch(neighbour)
             and not _is_dictionary_valid(neighbour, dict_set, stemmer)
@@ -1001,6 +1199,7 @@ def classify_word(
     words: Optional[list] = None,
     word_index: int = 0,
     historical_era: bool = False,
+    ocr_page: bool = False,
 ):
     """
     Cek satu kata terhadap dictionary. Return dict info kandidat typo jika
@@ -1012,6 +1211,12 @@ def classify_word(
         "technical": set(),
         "historical_replacements": {},
         "corpus": set(),
+        "english": set(),
+        "wilayah": set(),
+        "common": set(),
+        "common_df": {},
+        "document_names": set(),  # diisi analyze_pdf: token nama penandatangan dari metadata
+        "document_token_counts": {},  # diisi analyze_pdf: jumlah kemunculan tiap token di dokumen
         "document_vocabulary": None,  # diisi process_pdf: semua token dokumen yang sedang diperiksa
         "document_dictionary_words": None,  # diisi process_pdf: token dokumen yang ada di dictionary
         **(categories or {}),
@@ -1059,6 +1264,21 @@ def classify_word(
             "status": "INFO",
             "category": "HISTORICAL_SPELLING",
         }
+    # Potongan bertanda hubung ("masing-") bukan kata utuh. Dicek sebelum
+    # transposisi dan pemecahan spasi supaya "drilling" tidak jadi "dril ling".
+    if not _is_hyphen_fragment(raw_word):
+        if categories["english"]:
+            if _is_english_word(normalized, categories):
+                return _foreign_result("kata bahasa Inggris", words, word_index, categories, dict_set, stemmer)
+        # Tanpa wordlist Inggris: heuristik akhiran lama. Heuristik ini
+        # menyembunyikan typo berakhiran sama ("banyal", "tangal" -> -al).
+        elif _looks_like_foreign_word(normalized):
+            return {
+                "suggestion": "",
+                "similarity": 100.0,
+                "status": "INFO",
+                "category": "FOREIGN_TERM",
+            }
     transposed = _transposition_suggestion(normalized, dict_set)
     if transposed:
         return {
@@ -1067,16 +1287,6 @@ def classify_word(
             "status": "HIGH",
             "category": "TYPO",
             "detail": "transposisi dua huruf bersebelahan",
-        }
-    # Potongan bertanda hubung ("masing-") bukan kata utuh, jadi akhiran
-    # Inggris-nya kebetulan ("-ing") tidak boleh dijadikan bukti istilah asing.
-    # Dicek sebelum pemecahan spasi supaya "drilling" tidak jadi "dril ling".
-    if not _is_hyphen_fragment(raw_word) and _looks_like_foreign_word(normalized):
-        return {
-            "suggestion": "",
-            "similarity": 100.0,
-            "status": "INFO",
-            "category": "FOREIGN_TERM",
         }
     separated = _missing_separator_suggestion(
         normalized, raw_word, dict_set, stemmer, categories["document_vocabulary"]
@@ -1125,13 +1335,9 @@ def classify_word(
     ):
         foreign_reason = "berada di frasa bahasa asing"
     if foreign_reason:
-        return {
-            "suggestion": "",
-            "similarity": 100.0,
-            "status": "INFO",
-            "category": "FOREIGN_TERM",
-            "detail": f"{foreign_reason}; mirip kata '{suggestion}'",
-        }
+        return _foreign_result(
+            f"{foreign_reason}; mirip kata '{suggestion}'", words, word_index, categories, dict_set, stemmer
+        )
 
     if similarity >= HIGH_THRESHOLD:
         return {
@@ -1145,6 +1351,15 @@ def classify_word(
     # --- REVIEW: saring sinyal non-typo (dikalibrasi pada 184 kandidat REVIEW dari 35 PDF UU) ---
     if _is_acronym(raw_word):
         return None
+    name_reason = _proper_name_reason(raw_word, normalized, words, word_index, categories)
+    if name_reason:
+        return {
+            "suggestion": "",
+            "similarity": similarity,
+            "status": "INFO",
+            "category": PROPER_NAME_CATEGORY,
+            "detail": f"{name_reason}; mirip kata '{suggestion}'",
+        }
     result = {
         "suggestion": suggestion,
         "similarity": similarity,
@@ -1159,9 +1374,27 @@ def classify_word(
             result["suggestion"] = attested
             result["similarity"] = fuzz.ratio(normalized, attested)
     elif attested == "":
-        result["status"] = "INFO"
-        result["category"] = UNVERIFIED_CATEGORY
-        result["detail"] = "saran tidak didukung kosakata dokumen (kemungkinan nama diri/istilah asing)"
+        # Typo kata umum yang hanya sekali ditulis salah ("dnegan", "Thaun",
+        # "Mahkamah Agang") tidak didukung kosakata dokumen, tetapi kata umum
+        # korpus berjarak satu huruf adalah bukti yang cukup. Tidak berlaku di
+        # dokumen ejaan lama ("effektif", "tarief"), halaman OCR, potongan
+        # bertanda hubung, token yang berulang di dokumen (nama tempat
+        # "Sangata" di tabel tanpa kata penanda), atau nama wilayah berhuruf
+        # kapital ("Tayan", "Long Bawan"). Kata penanda geografis saja tidak
+        # cukup: typo di dalam nama juga didahuluinya ("Kotamadya Daserah").
+        repeated = categories["document_token_counts"].get(normalized, 0) > COMMON_TYPO_MAX_REPEATS
+        promote = not (historical_era or ocr_page or repeated or _is_hyphen_fragment(raw_word))
+        common_suggestion = _common_word_suggestion(normalized, categories) if promote else ""
+        in_gazetteer = _name_evidence(raw_word, normalized, words, word_index, categories)[1]
+        if common_suggestion and not in_gazetteer:
+            result["alternatives"] = "|".join(alt for alt in [suggestion] + alternatives if alt != common_suggestion)
+            result["suggestion"] = common_suggestion
+            result["similarity"] = fuzz.ratio(normalized, common_suggestion)
+            result["detail"] = "berjarak satu huruf dari kata umum korpus (tidak dipakai di tempat lain dalam dokumen)"
+        else:
+            result["status"] = "INFO"
+            result["category"] = UNVERIFIED_CATEGORY
+            result["detail"] = "saran tidak didukung kosakata dokumen (kemungkinan nama diri/istilah asing)"
     return result
 
 
@@ -1217,6 +1450,7 @@ def process_page(
             words=words,
             word_index=index,
             historical_era=historical_era,
+            ocr_page=source in OCR_SOURCES,
         )
         if result is None:
             continue
@@ -1239,6 +1473,7 @@ def process_page(
                 alternatives=result.get("alternatives", ""),
                 detail=result.get("detail", ""),
                 bboxes=tuple(item.get("parts", ())),
+                highlight=result.get("highlight", True),
             )
         )
     return candidates
@@ -1334,8 +1569,12 @@ def apply_frequency_downgrade(candidates: list, threshold: int) -> None:
 
 
 def _is_highlighted(candidate: TypoCandidate, show_ocr_noise: bool) -> bool:
+    if not candidate.highlight:
+        return False
     if candidate.category == UNVERIFIED_CATEGORY:
         return SHOW_UNVERIFIED
+    if candidate.category == PROPER_NAME_CATEGORY:
+        return False
     return show_ocr_noise or candidate.category not in OCR_NOISE_CATEGORIES
 
 
@@ -2508,6 +2747,16 @@ def export_metadata_csv(fields: list, output_path: Path) -> None:
     pd.DataFrame(rows, columns=columns).to_csv(output_path, index=False, encoding="utf-8-sig")
 
 
+def _signer_name_tokens(fields: list) -> set:
+    """Token nama penandatangan ("jabatan / NAMA") dari metadata, untuk PROPER_NAME."""
+    tokens = set()
+    for field in fields:
+        if field.field.startswith("pejabat_") and " / " in field.value:
+            tokens.update(normalize_word(part) for part in field.value.rsplit(" / ", 1)[1].split())
+    tokens.discard("")
+    return tokens
+
+
 @dataclass
 class DocumentAnalysis:
     """Hasil analyze_pdf: semua yang dibutuhkan untuk menandai dan melaporkan satu PDF."""
@@ -2593,9 +2842,12 @@ def analyze_pdf(
         )
         for page_number, words, source in pages
     ]
-    document_vocabulary = {normalize_word(item["text"]) for _, words, _ in pages for item in words}
+    document_token_counts = Counter(normalize_word(item["text"]) for _, words, _ in pages for item in words)
+    document_vocabulary = set(document_token_counts)
     document_categories = {
         **categories,
+        "document_names": _signer_name_tokens(metadata_fields),
+        "document_token_counts": document_token_counts,
         "document_vocabulary": document_vocabulary,
         # Kata dictionary (exact) yang dipakai di dokumen ini: dasar konfirmasi
         # saran kandidat REVIEW di _attested_suggestion.
@@ -2713,6 +2965,44 @@ def process_pdf(
     }
 
 
+def select_corpus_terms(
+    doc_freq: dict,
+    year_counts: Optional[dict],
+    dict_set,
+    dict_list,
+    stemmer,
+    categories: dict,
+    min_docs: int = CORPUS_MIN_DOCS,
+    min_years: int = CORPUS_MIN_YEARS,
+) -> list:
+    """
+    Token korpus yang layak jadi kosakata valid: doc_freq >= min_docs (dan
+    muncul di >= min_years tahun berbeda kalau year_counts diberikan), ASCII,
+    dan tanpa leksikon akan menjadi kandidat REVIEW berkategori TYPO/SPACING.
+    Urut dari doc_freq terbesar. Lihat build_corpus_lexicon untuk alasan
+    setiap pengaman.
+
+    Token yang berjarak satu huruf (dua huruf untuk token >= 8 huruf) dari kata
+    umum korpus dibuang: typo yang ter-copy-paste lintas dokumen dan tahun
+    ("pelaksanaanya" di 18 dokumen, "negera", "tangal", "intemasional")
+    selalu berdekatan dengan kata yang benar, sedangkan istilah sah
+    ("habibie", "royong", "satyalancana") tidak.
+    """
+    base_categories = {**categories, "corpus": set()}
+    terms = []
+    for token, count in sorted(doc_freq.items(), key=lambda item: (-item[1], item[0])):
+        if count < min_docs:
+            break
+        if not token.isascii() or (year_counts is not None and year_counts.get(token, 0) < min_years):
+            continue
+        if _near_common_word(token, base_categories):
+            continue
+        result = classify_word(token, dict_set, dict_list, stemmer, base_categories, historical_era=True)
+        if result and result["status"] == "REVIEW" and result["category"] in {"TYPO", "SPACING"}:
+            terms.append(token)
+    return terms
+
+
 def build_corpus_lexicon(
     pdf_files: list,
     dict_set,
@@ -2760,16 +3050,10 @@ def build_corpus_lexicon(
         if verbose:
             print(f"[LEXICON] {pdf_path.name}: {len(tokens)} token unik")
 
-    base_categories = {**categories, "corpus": set()}
-    terms = []
-    for token, count in doc_freq.most_common():
-        if count < min_docs:
-            break
-        if not token.isascii():
-            continue
-        result = classify_word(token, dict_set, dict_list, stemmer, base_categories, historical_era=True)
-        if result and result["status"] == "REVIEW" and result["category"] in {"TYPO", "SPACING"}:
-            terms.append((token, count))
+    terms = [
+        (term, doc_freq[term])
+        for term in select_corpus_terms(doc_freq, None, dict_set, dict_list, stemmer, categories, min_docs)
+    ]
 
     lines = [
         f"# Leksikon korpus: token yang muncul di >= {min_docs} dokumen berbeda ({len(pdf_files)} PDF).",

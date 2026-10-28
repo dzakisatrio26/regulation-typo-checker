@@ -41,6 +41,7 @@ def main():
         print(f"{name}: {len(df)} kandidat, {(df.highlighted == '1').sum()} di-highlight")
 
     merged = before.merge(after, on="key", how="outer", suffixes=("_b", "_a"), indicator=True)
+    merged["_merge"] = merged["_merge"].astype(str)
     merged = merged.fillna("")
     merged["from"] = merged.category_b.where(merged._merge != "right_only", "-") + "/" + merged.status_b
     merged["to"] = merged.category_a.where(merged._merge != "left_only", "-") + "/" + merged.status_a
