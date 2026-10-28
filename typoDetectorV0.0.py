@@ -2508,22 +2508,35 @@ def export_metadata_csv(fields: list, output_path: Path) -> None:
     pd.DataFrame(rows, columns=columns).to_csv(output_path, index=False, encoding="utf-8-sig")
 
 
-def process_pdf(
+@dataclass
+class DocumentAnalysis:
+    """Hasil analyze_pdf: semua yang dibutuhkan untuk menandai dan melaporkan satu PDF."""
+
+    candidates: list
+    metadata_fields: list
+    meta_candidates: list
+    pages: list  # (page_number, words setelah rejoin, source)
+    pages_skipped: int
+    year: Optional[int]
+    historical_era: bool
+    encoding_fixes: dict
+
+
+def analyze_pdf(
+    doc: fitz.Document,
     pdf_path: Path,
-    output_dir: Path,
     dict_set,
     dict_list,
     stemmer,
     categories,
     verbose: bool = False,
     ocr_enabled: bool = True,
-) -> dict:
+) -> DocumentAnalysis:
     """
-    Proses satu PDF end-to-end: extract (native, fallback OCR per halaman) ->
-    perbaikan encoding per dokumen -> classify -> highlight -> save.
-    Return ringkasan {"status": "ok", "candidates": int, ...}.
+    Extract (native, fallback OCR per halaman) -> perbaikan encoding per
+    dokumen -> metadata -> classify, tanpa mengubah `doc`. Dipisah dari
+    process_pdf supaya evaluasi korpus (eval/) tidak perlu menulis PDF.
     """
-    doc = fitz.open(pdf_path)
     year = detect_document_year(pdf_path, doc)
     historical_era = year is not None and year < HISTORICAL_ERA_END_YEAR
 
@@ -2606,6 +2619,35 @@ def process_pdf(
 
     classify_ocr_candidates(all_candidates)
     apply_frequency_downgrade(all_candidates, FREQUENCY_THRESHOLD)
+    return DocumentAnalysis(
+        all_candidates, metadata_fields, meta_candidates, pages, pages_skipped, year, historical_era, encoding_fixes
+    )
+
+
+def process_pdf(
+    pdf_path: Path,
+    output_dir: Path,
+    dict_set,
+    dict_list,
+    stemmer,
+    categories,
+    verbose: bool = False,
+    ocr_enabled: bool = True,
+) -> dict:
+    """
+    Proses satu PDF end-to-end: analyze_pdf -> highlight -> save.
+    Return ringkasan {"status": "ok", "candidates": int, ...}.
+    """
+    doc = fitz.open(pdf_path)
+    analysis = analyze_pdf(doc, pdf_path, dict_set, dict_list, stemmer, categories, verbose, ocr_enabled)
+    all_candidates = analysis.candidates
+    metadata_fields = analysis.metadata_fields
+    meta_candidates = analysis.meta_candidates
+    pages = analysis.pages
+    pages_skipped = analysis.pages_skipped
+    year = analysis.year
+    historical_era = analysis.historical_era
+
     highlight_candidates(doc, all_candidates + meta_candidates, SHOW_OCR_NOISE)
     if MARGIN_NOTES:
         page_words = {page_number: words for page_number, words, _ in pages}

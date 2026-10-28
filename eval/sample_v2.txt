@@ -1,0 +1,144 @@
+# Sampel evaluasi V2 (seed=20261028): UU 1/tahun, PP 30, PERPRES 30.
+# Dibuat oleh eval/make_sample.py dari D:\STEALIEN\project verificator\Peraturan_0911.
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1945\uu1-1945.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1946\uu22-1946.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1947\uu34-1947.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1948\UU Nomor 32 Tahun 1948.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1949\UU Nomor 10 Tahun 1949.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1950\UU Nomor 8 Tahun 1950.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1951\UU Nomor 15 Tahun 1951.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1952\UU Nomor 18 Tahun 1952.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1953\128. UU Nomor 1 Tahun 1953.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1954\uu67-1954.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1955\uu2-1955.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1956\uu29-1956.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1957\uu30-1957.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1958\UU 39 Tahun 1958.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1959\UU Nomor 7 Tahun 1959.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1960\UU Nomor 2 Tahun 1960.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1961\UU Nomor 19 Tahun 1961.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1962\UU Nomor 7 Tahun 1962.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1963\UU Nomor 2 Tahun 1963.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1964\UU 28-1964.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1965\UU 9-1965.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1966\UU 14-1966.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1967\UU 2-1967.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1968\UU 5-1968.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1969\UU 5-1969.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1970\UU Nomor 6 Tahun 1970.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1971\UU Nomor 9 Tahun 1971.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1972\UU Nomor 2 Tahun 1972.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1973\UU Nomor 2 Tahun 1973.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1974\UU Nomor 10 Tahun 1974.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1975\UU Nomor 1 Tahun 1975.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1976\UU Nomor 5 Tahun 1976.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1977\UU Nomor 1 Tahun 1977.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1978\UU Nomor 6 Tahun 1978.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1979\UU Nomor 2 Tahun 1979.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1980\UU Nomor 12 Tahun 1980.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1981\uu7-1981.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1982\uu13-1982.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1983\uu6-1983bt.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1984\uu2-1984.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1985\uu14-1985.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1986\uu4-1986.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1987\uu2-1987.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1988\uu4-1988.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1989\uu1-1989.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1990\UU Nomor 7 Tahun 1990.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1991\UU Nomor 7 Tahun 1991.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1992\UU Nomor 20 Tahun 1992.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1993\UU 3 Tahun 1993.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1994\UU 8 Tahun 1994.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1995\UU 4 Tahun 1995.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1996\UU 9 Tahun 1996.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1997\UU 19 Tahun 1997.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1998\uu13-1998.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 1999\uu40-1999.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 2000\UU Nomor 15 Tahun 2000.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 2001\UU Nomor 22 Tahun 2001.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 2002\UU Nomor 27 Tahun 2002.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 2003\UU Nomor 40 Tahun 2003.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 2004\uu38-2004.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 2005\uu10-2005.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 2006\uu12-2006.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 2007\uu4-2007.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 2008\UU0382008.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 2009\uu52-2009.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 2010\uu13-2010bt.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 2011\UU No. 2 Tahun 2011.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 2012\UU Nomor 15 Tahun 2012.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 2013\UU Nomor 10 Tahun 2013.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 2014\uu no 06\uu6-2014bt.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 2015\uu nomor 9\uu9-2015pjl.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 2016\uu nomor 17\uu17-2016pjl.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 2017\uu nomor 14\uu14-2017pjl.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 2018\uu3-2018bt.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 2019\uu17-2019bt.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 2020\uu12-2020bt.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 2021\uu nomor 5-2021.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 2022\UU Nomor 1 Tahun 2022-pjl.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 2023\UU Nomor 12 Tahun 2023.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 2024\uu-no-127-tahun-2024.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 2025\uu-no-20-tahun-2025.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\UU\Tahun 2026\uu-no-1-tahun-2026.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PP\Tahun 1990\pp46-1990.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PP\Tahun 2026\PP Nomor 8 Tahun 2026.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PP\Tahun 2009\2524. pp49-2009pjl.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PP\Tahun 2021\pp28-2021bt.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PP\Tahun 1994\PP0341994.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PP\Tahun 2008\2489. pp84-2008.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PP\Tahun 1982\pp49-1982.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PP\Tahun 2017\PP 3 2017.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PP\Tahun 1973\PP NO 17 TH 1973.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PP\Tahun 1991\PP+NO+39+TH+1991.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PP\Tahun 2018\PP Nomor 52 Tahun 2018.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PP\Tahun 1961\pp1961961.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PP\Tahun 1948\PP 27 1948.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PP\Tahun 1992\1568. PP 59-1992.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PP\Tahun 1961\pp2011961.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PP\Tahun 1996\PP No. 27 Th 1996.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PP\Tahun 1999\PP No. 38 th 1999.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PP\Tahun 1959\PP No 029 Tahun 1959.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PP\Tahun 1987\PP NO 24 TH 1987.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PP\Tahun 2010\pp93-2010bt.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PP\Tahun 1950\155. PP No. 41 Tahun 1950.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PP\Tahun 1953\pp12-1953.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PP\Tahun 2021\pp6-2021bt.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PP\Tahun 1958\PP No 49 Tahun 1958.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PP\Tahun 2007\6. PP 53 2007.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PP\Tahun 1953\pp39-1953.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PP\Tahun 1967\pp no 023 tahun 1967.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PP\Tahun 2011\2634. PP No 37 Tahun 2011.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PP\Tahun 2022\PP Nomor 21 Tahun 2022.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PP\Tahun 1971\PP NO 13 TH 1971.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERPRES\Tahun 2015\644. Perpres Nomor 81 Tahun 2015.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERPRES\Tahun 2024\Perpres-No-49-Tahun-2024.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERPRES\Tahun 2014\703. Perpres Nomor 31 Tahun 2014.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERPRES\Tahun 2018\Perpres Nomor 75 Tahun 2018.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERPRES\Tahun 2014\698. Perpres Nomor 25 Tahun 2014.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERPRES\Tahun 2021\ps3-2021.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERPRES\Tahun 2024\40. perpres-no-175-tahun-2024.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERPRES\Tahun 2013\ps37-2013.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERPRES\Tahun 2007\1115. PERPRES NO 89 TH 2007.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERPRES\Tahun 2024\197. Perpres Nomor 201 Tahun 2024.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERPRES\Tahun 2018\Perpres Nomor 100 Tahun 2018.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERPRES\Tahun 2012\929.Peraturan Presiden No 95 Tahun 2012.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERPRES\Tahun 2012\889-Perpres Nomor 41 Tahun 2012.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERPRES\Tahun 2006\1162. PRPS NO 102 TH 2006.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERPRES\Tahun 2012\897-Perpres Nomor 52 Tahun 2012.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERPRES\Tahun 2014\perpres 51-2014\ps158-2014.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERPRES\Tahun 2007\1091. PERPRES NO 28 TH 2007.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERPRES\Tahun 2023\perpres-no-28-tahun-2023.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERPRES\Tahun 2024\11. perpres-no-132-tahun-2024.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERPRES\Tahun 1960\perpres-no-10-tahun-1960.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERPRES\Tahun 2025\43. perpres-no-50-tahun-2025.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERPRES\Tahun 2018\584. Perpres Nomor 142 Tahun 2018.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERPRES\Tahun 2006\1139. PERPRES No.19 TH 2006.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERPRES\Tahun 2014\perpres 51-2014\Perpres+Nomor+194+Tahun+2014.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERPRES\Tahun 2008\1066. PERPRES NO 74 TH 2008.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERPRES\Tahun 2012\876-Perpres Nomor 21 Tahun 2012.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERPRES\Tahun 2005\1188. Peraturan Presiden Nomor 46 Tahun 2005.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERPRES\Tahun 2014\677. Perpres Nomor 02 Tahun 2014.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERPRES\Tahun 2021\ps40-2021.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERPRES\Tahun 2012\863-Perpres Nomor 3 Tahun 2012.pdf
