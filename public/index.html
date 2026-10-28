@@ -26,6 +26,10 @@
     --c-encoding: #80e6e6;
     --c-ocr-review: #cc99e6;
     --c-hidden: #e3e5ea;
+    --c-meta-identitas: #739900;
+    --c-meta-penetapan: #a6661a;
+    --c-meta-pengundangan: #263399;
+    --c-meta-missing: #595959;
   }
   @media (prefers-color-scheme: dark) {
     :root {
@@ -41,6 +45,10 @@
       --warn-bg: #3a3017;
       --warn-text: #ffd98a;
       --c-hidden: #3a3f4a;
+      --c-meta-identitas: #a3c43a;
+      --c-meta-penetapan: #d29a55;
+      --c-meta-pengundangan: #7d8be0;
+      --c-meta-missing: #9aa0aa;
     }
   }
   * { box-sizing: border-box; }
@@ -114,6 +122,11 @@
   td.word { font-weight: 600; word-break: break-all; }
   td .tag { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
   tr.dim td { color: var(--muted); }
+  tr.issue-high td { background: var(--danger-bg); color: var(--danger-text); }
+  tr.issue-review td { background: var(--warn-bg); color: var(--warn-text); }
+  .swatch.box { background: transparent !important; border: 2px solid; }
+  h3 { font-size: 1rem; margin: 0 0 10px; }
+  .meta-block { margin-bottom: 24px; }
   .muted { color: var(--muted); }
   [hidden] { display: none !important; }
 </style>
@@ -121,8 +134,9 @@
 <body>
 <main>
   <h1>Typo Checker PDF</h1>
-  <p class="lead">Unggah dokumen peraturan (PDF) untuk menandai kandidat typo. Hasilnya berupa PDF dengan
-    highlight dan keterangan di sisi kanan halaman, serta laporan CSV.</p>
+  <p class="lead">Unggah dokumen peraturan (PDF) untuk menandai kandidat typo dan metadata peraturan (judul,
+    penetapan, pengundangan, LN/TLN). Hasilnya berupa PDF dengan highlight, kotak metadata, dan keterangan di
+    sisi kanan halaman, serta laporan CSV.</p>
 
   <section class="card">
     <label class="drop" id="drop">
@@ -146,7 +160,20 @@
       <a class="btn" id="dl-pdf" download>Unduh PDF bertanda</a>
       <a class="btn secondary" id="dl-csv" download>Unduh CSV kandidat</a>
       <a class="btn secondary" id="dl-summary" download>Unduh CSV ringkasan</a>
+      <a class="btn secondary" id="dl-metadata" download>Unduh CSV metadata</a>
     </div>
+    <div class="meta-block" id="meta-block" hidden>
+      <h3>Metadata peraturan</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Grup</th><th>Field</th><th>Nilai</th><th>Hal.</th><th>Keterangan</th></tr>
+          </thead>
+          <tbody id="meta-rows"></tbody>
+        </table>
+      </div>
+    </div>
+    <h3>Kandidat kata</h3>
     <label class="filter">
       <input type="checkbox" id="show-hidden">
       Tampilkan juga kandidat yang tidak di-highlight (UNVERIFIED / noise OCR)
@@ -177,6 +204,14 @@
     OCR_ARTIFACT: ["Salah baca OCR", "--c-hidden"],
     OCR_UNCERTAIN: ["OCR tidak yakin", "--c-hidden"],
     UNVERIFIED: ["Tidak terkonfirmasi", "--c-hidden"],
+  };
+  // Metadata ditandai kotak garis di PDF, jadi swatch-nya juga berbentuk kotak.
+  const METADATA_INFO = {
+    META_IDENTITAS: ["Identitas", "--c-meta-identitas"],
+    META_PENETAPAN: ["Penetapan", "--c-meta-penetapan"],
+    META_PENGUNDANGAN: ["Pengundangan", "--c-meta-pengundangan"],
+    METADATA_MISMATCH: ["Tidak konsisten", "--c-high"],
+    METADATA_MISSING: ["Tidak ditemukan", "--c-meta-missing"],
   };
   const $ = (id) => document.getElementById(id);
   const fileInput = $("file");
@@ -298,8 +333,48 @@
     setDownload($("dl-pdf"), base64ToBlob(result.checked_pdf, "application/pdf"), `${stem}_checked.pdf`);
     setDownload($("dl-csv"), csvBlob(result.rows), `${stem}_typos.csv`);
     setDownload($("dl-summary"), csvBlob(result.summary_rows), `${stem}_summary.csv`);
+    const metadata = result.metadata || [];
+    $("dl-metadata").hidden = !metadata.length;
+    if (metadata.length) setDownload($("dl-metadata"), csvBlob(metadata), `${stem}_metadata.csv`);
+    renderMetadata(metadata);
     renderRows(result.rows);
     $("result").hidden = false;
+  }
+
+  function metadataSwatch(category) {
+    const span = document.createElement("span");
+    span.className = "swatch box";
+    span.style.borderColor = `var(${(METADATA_INFO[category] || ["", "--c-hidden"])[1]})`;
+    return span;
+  }
+
+  function renderMetadata(fields) {
+    const tbody = $("meta-rows");
+    tbody.replaceChildren();
+    for (const field of fields) {
+      const tr = document.createElement("tr");
+      if (field.category === "METADATA_MISMATCH") tr.className = "issue-high";
+      else if (field.category === "METADATA_MISSING") tr.className = field.status === "REVIEW" ? "issue-review" : "dim";
+      const tag = document.createElement("span");
+      tag.className = "tag";
+      const group = field.group.charAt(0) + field.group.slice(1).toLowerCase();
+      tag.append(metadataSwatch(field.category), group);
+      let value = field.value || "—";
+      if (field.category === "METADATA_MISMATCH" && field.normalized) value = `${field.value} → ${field.normalized}`;
+      else if (field.normalized && field.normalized !== field.value) value = `${field.value} (${field.normalized})`;
+      const detail = field.category === "METADATA_MISMATCH" || field.category === "METADATA_MISSING"
+        ? `${(METADATA_INFO[field.category] || [field.category])[0]}${field.detail ? ": " + field.detail : ""}`
+        : field.detail;
+      const cells = [tag, field.label, value, field.page && field.page !== "0" ? field.page : "—", detail || ""];
+      cells.forEach((cell, index) => {
+        const td = document.createElement("td");
+        if (index === 2) td.className = "word";
+        td.append(cell instanceof Node ? cell : String(cell));
+        tr.append(td);
+      });
+      tbody.append(tr);
+    }
+    $("meta-block").hidden = !fields.length;
   }
 
   function renderRows(rows) {

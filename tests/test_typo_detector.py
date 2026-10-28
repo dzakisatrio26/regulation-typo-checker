@@ -351,5 +351,223 @@ class TypoDetectorTest(unittest.TestCase):
             self.assertEqual(td.detect_document_year(Path(f"{stem}.pdf"), []), year, stem)
 
 
+def _page_from_lines(page_number, lines):
+    """Halaman sintetis: satu baris teks per baris visual, kata berjarak normal."""
+    words = []
+    for row, line in enumerate(lines):
+        x = 0.0
+        for index, text in enumerate(line.split()):
+            words.append(_word(text, block=row, line=0, word=index))
+            words[-1]["bbox"] = (x, row * 15.0, x + 6.0 * len(text), row * 15.0 + 10.0)
+            x += 6.0 * len(text) + 4.0
+    return (page_number, words, "native")
+
+
+_TITLE_LINES = [
+    "UNDANG-UNDANG REPUBLIK INDONESIA",
+    "NOMOR 10 TAHUN 1994",
+    "TENTANG",
+    "PERUBAHAN ATAS UNDANG-UNDANG NOMOR 7 TAHUN 1983",
+    "PRESIDEN REPUBLIK INDONESIA,",
+]
+
+
+class MetadataTest(unittest.TestCase):
+    @staticmethod
+    def detect(*pages):
+        fields = td.detect_metadata([_page_from_lines(n, lines) for n, lines in enumerate(pages, start=1)])
+        found = {f.field: f for f in fields if f.category.startswith("META_")}
+        return found, fields
+
+    @staticmethod
+    def issues(fields, category):
+        return [f for f in fields if f.category == category]
+
+    def test_parse_tanggal(self):  # UU 10/1994: ejaan lama "Nopember"
+        self.assertEqual(td._parse_tanggal("9 Nopember 1994"), td.date(1994, 11, 9))
+        self.assertEqual(td._parse_tanggal("15 Februari 2022,"), td.date(2022, 2, 15))
+        self.assertIsNone(td._parse_tanggal("31 Pebruari 1990"))
+        self.assertIsNone(td._parse_tanggal("1 Brumaire 1990"))
+
+    def test_blok_judul_dan_tanda_tangan(self):
+        found, fields = self.detect(
+            _TITLE_LINES,
+            [
+                "Disahkan di Jakarta",
+                "pada tanggal 9 Nopember 1994",
+                "PRESIDEN REPUBLIK INDONESIA,",
+                "ttd",
+                "SOEHARTO",
+                "Diundangkan di Jakarta",
+                "pada tanggal 9 Nopember 1994",
+                "MENTERI NEGARA SEKRETARIS NEGARA",
+                "REPUBLIK INDONESIA,",
+                "ttd",
+                "MOERDIONO",
+                "LEMBARAN NEGARA REPUBLIK INDONESIA TAHUN 1994 NOMOR 60",
+            ],
+        )
+        self.assertEqual(found["jenis"].normalized, "UU")
+        self.assertEqual((found["nomor"].value, found["tahun"].value), ("10", "1994"))
+        self.assertEqual(found["tentang"].value, "PERUBAHAN ATAS UNDANG-UNDANG NOMOR 7 TAHUN 1983")
+        self.assertEqual(found["tanggal_penetapan"].normalized, "1994-11-09")
+        self.assertEqual(found["pejabat_penetapan"].value, "PRESIDEN REPUBLIK INDONESIA / SOEHARTO")
+        self.assertEqual(
+            found["pejabat_pengundangan"].value, "MENTERI NEGARA SEKRETARIS NEGARA REPUBLIK INDONESIA / MOERDIONO"
+        )
+        self.assertEqual((found["nomor_ln"].value, found["tahun_pengundangan"].value), ("60", "1994"))
+        self.assertEqual(found["nomor_ln"].page, 2)
+        self.assertEqual(self.issues(fields, td.METADATA_MISMATCH), [])
+        # Tidak ada TLN: hanya tercatat (INFO), bukan masalah yang di-label.
+        missing = self.issues(fields, td.METADATA_MISSING)
+        self.assertEqual([(f.field, f.status) for f in missing], [("nomor_tln", "INFO")])
+
+    def test_ln_di_judul_dan_mengingat_bukan_metadata(self):  # uu4-1955, UU 10/2010
+        found, fields = self.detect(
+            [
+                "UNDANG-UNDANG REPUBLIK INDONESIA",
+                "NOMOR 4 TAHUN 1955",
+                "TENTANG",
+                "PENETAPAN UNDANG-UNDANG DARURAT (LEMBARAN-",
+                "NEGARA NO. 59 TAHUN 1952)",
+                "PRESIDEN REPUBLIK INDONESIA,",
+                "Mengingat : Undang-Undang Nomor 1 (Lembaran Negara Republik Indonesia Tahun 2004 Nomor 53);",
+                "LEMBARAN NEGARA REPUBLIK INDONESIA TAHUN 2004 NOMOR 99",
+                "Pasal 1 Peraturan ini ditetapkan di Jakarta pada tanggal 1 Januari 1955.",
+            ]
+        )
+        self.assertNotIn("nomor_ln", found)
+        self.assertNotIn("tanggal_penetapan", found)
+        self.assertIn("LEMBARAN-NEGARA NO. 59", found["tentang"].value)
+        missing = {f.field: f.status for f in self.issues(fields, td.METADATA_MISSING)}
+        self.assertEqual(missing["tanggal_penetapan"], "REVIEW")
+        self.assertEqual(missing["nomor_ln"], "INFO")
+
+    def test_mismatch_judul_penjelasan(self):  # uu4-1955: Penjelasan "NOMOR 4 TAHUN 1995"
+        _, fields = self.detect(
+            _TITLE_LINES,
+            ["PENJELASAN", "ATAS", "UNDANG-UNDANG REPUBLIK INDONESIA", "NOMOR 10 TAHUN 1995", "TENTANG"],
+        )
+        mismatches = self.issues(fields, td.METADATA_MISMATCH)
+        self.assertEqual([(f.label, f.value, f.normalized) for f in mismatches], [("Tahun (Penjelasan)", "1995", "1994")])
+        self.assertEqual(mismatches[0].page, 2)
+
+    def test_mismatch_tanggal_dan_tahun(self):
+        _, fields = self.detect(
+            _TITLE_LINES,
+            [
+                "Disahkan di Jakarta",
+                "pada tanggal 9 Nopember 1995",
+                "PRESIDEN REPUBLIK INDONESIA,",
+                "SOEHARTO",
+                "Diundangkan di Jakarta",
+                "pada tanggal 8 Nopember 1995",
+                "MENTERI NEGARA SEKRETARIS NEGARA,",
+                "MOERDIONO",
+                "LEMBARAN NEGARA REPUBLIK INDONESIA TAHUN 1996 NOMOR 60",
+            ],
+        )
+        labels = {f.label for f in self.issues(fields, td.METADATA_MISMATCH)}
+        self.assertEqual(labels, {"Tahun penetapan", "Tanggal pengundangan", "Tahun Lembaran Negara"})
+
+    def test_kandidat_metadata_untuk_pdf(self):
+        _, fields = self.detect(["UNDANG-UNDANG REPUBLIK INDONESIA", "NOMOR 10 TAHUN 1994", "TENTANG", "PAJAK"])
+        candidates = td.metadata_candidates(fields, "x.pdf")
+        missing = [c for c in candidates if c.category == td.METADATA_MISSING]
+        # Field wajib yang hilang diberi label di halaman judul; opsional tidak.
+        self.assertIn("Tanggal penetapan", {c.field_label for c in missing})
+        self.assertNotIn("Nomor Tambahan LN", {c.field_label for c in missing})
+        self.assertTrue(all(c.page == 1 for c in missing))
+        header, body = td._note_lines(next(c for c in candidates if c.field_label == "Nomor"))
+        self.assertEqual((header, body), ("IDENTITAS: Nomor", "10"))
+
+
+class MetadataDocumentTest(unittest.TestCase):
+    """Metadata dari PDF nyata di input/ (nilai diverifikasi manual)."""
+
+    @classmethod
+    def setUpClass(cls):
+        dictionary = ROOT / "dictionary"
+        cls.dict_set, _, _ = td.load_dictionary_with_categories(
+            dictionary / "kbbi.csv", dictionary / "legal_terms.txt", dictionary
+        )
+        cls.stemmer = td.KbbiStemmer(cls.dict_set)
+
+    def detect(self, filename):
+        path = ROOT / "input" / filename
+        if not path.exists():
+            self.skipTest(f"{filename} tidak ada")
+        with td.fitz.open(path) as doc:
+            pages = [(n, td.extract_words(page), "native") for n, page in enumerate(doc, start=1)]
+        pages = [page for page in pages if page[1]]
+        fixes = td.learn_encoding_fixes(pages, self.dict_set, self.stemmer)
+        td.apply_encoding_fixes(pages, fixes, filename, self.dict_set, self.stemmer)
+        fields = td.detect_metadata(pages)
+        values = {f.field: f.normalized or f.value for f in fields if f.category.startswith("META_")}
+        mismatches = [(f.label, f.value, f.normalized) for f in fields if f.category == td.METADATA_MISMATCH]
+        return values, mismatches
+
+    def assert_metadata(self, filename, expected, mismatches=()):
+        values, found_mismatches = self.detect(filename)
+        for key, value in expected.items():
+            self.assertEqual(values.get(key), value, f"{filename}: {key}")
+        self.assertEqual(found_mismatches, list(mismatches), filename)
+
+    def test_uu4_1955(self):
+        self.assert_metadata(
+            "uu4-1955.pdf",
+            {
+                "jenis": "UU", "nomor": "4", "tahun": "1955", "tempat_penetapan": "Jakarta",
+                "tanggal_penetapan": "1955-03-29", "pejabat_penetapan": "Presiden Republik Indonesia / SOEKARNO",
+                "tanggal_pengundangan": "1955-04-07", "pejabat_pengundangan": "Menteri Kehakiman / DJODY GONDOKUSUMO",
+                "nomor_ln": "19", "tahun_pengundangan": "1955", "nomor_tln": "785",
+            },
+            [("Tahun (Penjelasan)", "1995", "1955")],
+        )
+
+    def test_uu18_1946_blok_tanda_tangan_lintas_halaman(self):
+        self.assert_metadata(
+            "uu18-1946.pdf",
+            {
+                "jenis": "UU", "nomor": "18", "tahun": "1946", "tempat_penetapan": "Yogyakarta",
+                "tanggal_penetapan": "1946-10-01", "pejabat_penetapan": "PRESIDEN REPUBLIK INDONESIA / SOEKARNO",
+                "tanggal_pengundangan": "1946-10-01", "pejabat_pengundangan": "Sekretaris Negara / A.G. PRINGGODIGDO",
+                "nomor_ln": None, "nomor_tln": None,
+            },
+        )
+
+    def test_uu10_1994(self):
+        self.assert_metadata(
+            "UU 10 Tahun 1994.pdf",
+            {
+                "nomor": "10", "tahun": "1994", "tanggal_penetapan": "1994-11-09",
+                "pejabat_penetapan": "PRESIDEN REPUBLIK INDONESIA / SOEHARTO", "tanggal_pengundangan": "1994-11-09",
+                "nomor_ln": "60", "tahun_pengundangan": "1994", "nomor_tln": "3567",
+            },
+        )
+
+    def test_uu10_2010(self):
+        self.assert_metadata(
+            "UU+Nomor++10+Tahun+2010.pdf",
+            {
+                "nomor": "10", "tahun": "2010", "tanggal_penetapan": "2010-11-19",
+                "pejabat_penetapan": "PRESIDEN REPUBLIK INDONESIA / DR. H. SUSILO BAMBANG YUDHOYONO",
+                "pejabat_pengundangan": "MENTERI HUKUM DAN HAK ASASI MANUSIA REPUBLIK INDONESIA / PATRIALIS AKBAR",
+                "nomor_ln": "126", "tahun_pengundangan": "2010", "nomor_tln": "5167",
+            },
+        )
+
+    def test_uu3_2022_header_lembaran_negara(self):
+        self.assert_metadata(
+            "UU Nomor 3 Tahun 2022-pjl.pdf",
+            {
+                "nomor": "3", "tahun": "2022", "tentang": "IBU KOTA NEGARA", "tanggal_penetapan": "2022-02-15",
+                "pejabat_penetapan": "PRESIDEN REPUBLIK INDONESIA / JOKO WIDODO",
+                "pejabat_pengundangan": "MENTERI HUKUM DAN HAK ASASI MANUSIA REPUBLIK INDONESIA / YASONNA H. LAOLY",
+                "nomor_ln": "41", "tahun_pengundangan": "2022", "nomor_tln": "6766",
+            },
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

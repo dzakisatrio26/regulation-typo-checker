@@ -9,12 +9,17 @@ Tidak menggunakan LLM/embedding — hanya exact dictionary matching + fuzzy matc
 (RapidFuzz) + stemming ringan (Sastrawi) untuk kata berimbuhan + OCR (Tesseract) sebagai
 fallback ekstraksi teks untuk halaman tanpa text layer.
 
+Selain typo, script juga mendeteksi **metadata peraturan**: judul, jenis, nomor, tahun,
+dan tentang; tempat, tanggal, dan pejabat penetapan; tanggal dan pejabat pengundangan;
+nomor/tahun LN; serta nomor TLN. Metadata juga diperiksa konsistensinya. Lihat
+[Deteksi metadata peraturan](#deteksi-metadata-peraturan).
+
 ## Struktur folder
 
 ```
 typo_detector/
 ├── input/                  # PDF yang akan diperiksa
-├── output/                 # <stem>_checked.pdf + <stem>_typos.csv + <stem>_summary.csv
+├── output/                 # <stem>_checked.pdf + <stem>_typos.csv + <stem>_summary.csv + <stem>_metadata.csv
 ├── dictionary/
 │   ├── kbbi.csv             # wordlist KBBI (kata dasar)
 │   ├── legal_terms.txt      # istilah hukum/pemerintahan tambahan
@@ -88,6 +93,8 @@ Opsi lain:
 --frequency-threshold N       default: 2    (kata HIGH berulang identik >=N kali/dokumen -> REVIEW; 0 = matikan)
 --show-ocr-noise              highlight juga OCR_ARTIFACT/OCR_UNCERTAIN di PDF (default: hanya di CSV)
 --show-unverified             highlight juga kandidat UNVERIFIED (default: hanya di CSV)
+--no-margin-notes             jangan tambahkan kolom keterangan di kanan halaman
+--no-metadata                 jangan deteksi metadata peraturan (dan tidak menulis <stem>_metadata.csv)
 --build-corpus-lexicon        bangun dictionary/corpus_terms.txt dari PDF di --input lalu keluar
 --corpus-min-docs N           default: 3    (minimal jumlah dokumen berbeda untuk masuk leksikon korpus)
 --verbose
@@ -205,6 +212,17 @@ Alternatif lewat GitHub: push repo (pastikan `.venv/`, `input/`, `output/` tidak
 - (tidak di-highlight): `UNVERIFIED`, kecuali dengan `--show-unverified`
 - Ungu muda: `OCR_ARTIFACT` (hanya dengan `--show-ocr-noise`)
 - Abu-abu: `OCR_UNCERTAIN` (hanya dengan `--show-ocr-noise`)
+
+Metadata peraturan ditandai dengan **kotak garis** ditambah highlight yang sangat pucat
+(lihat [Deteksi metadata peraturan](#deteksi-metadata-peraturan)). Keterangan popup
+dipasang di highlight, bukan di kotak, karena viewer PDF (Edge, Acrobat) hanya
+menganggap garis tepi kotak tanpa isian sebagai area hover/klik. Warnanya:
+
+- Hijau zaitun: `META_IDENTITAS` (judul, jenis, nomor, tahun, tentang)
+- Cokelat: `META_PENETAPAN` (tempat, tanggal, pejabat penetapan)
+- Biru navy: `META_PENGUNDANGAN` (tempat, tanggal, pejabat pengundangan, LN, TLN)
+- Merah: `METADATA_MISMATCH` (metadata tidak konsisten)
+- Abu-abu gelap: `METADATA_MISSING` (hanya label margin; field wajib tidak ditemukan)
 
 Warna dikonfigurasi melalui `CATEGORY_COLORS` di script. Kategori tambahan dapat
 ditambahkan ke dictionary kategori dan mapping warna tersebut tanpa mengubah fungsi
@@ -424,6 +442,66 @@ Tambahan lain:
   ambang df jangan diturunkan tanpa memeriksa hasilnya; contohnya, typo `pengetahuam` muncul di
   2 dokumen.
 - CSV ditulis dengan `utf-8-sig` supaya karakter non-ASCII tampil benar di Excel.
+
+## Deteksi metadata peraturan
+
+Metadata dibaca dari kata yang encoding-nya sudah diperbaiki (`UNDANGÄUNDANG` →
+`UNDANG-UNDANG`), sebelum penggabungan kata terpotong. Kata-kata itu disusun menjadi
+*baris visual*: kata yang bertumpuk vertikal ≥50% dianggap satu baris, dan baris dipecah
+pada celah horizontal ≥ `METADATA_COLUMN_GAP`. Cara ini dipakai karena PyMuPDF memecah
+baris teks rata kiri-kanan menjadi banyak "line". Pendekatan ini berlaku sama untuk
+halaman native maupun OCR.
+
+Teks metadata juga muncul di tempat yang bukan sumbernya, misalnya sitasi
+`(Lembaran Negara Republik Indonesia Tahun 2004 Nomor 53, ...` di "Mengingat",
+`(LEMBARAN-NEGARA NO. 59 TAHUN 1952)` di dalam judul uu4-1955, atau kata "ditetapkan" di
+batang tubuh. Karena itu setiap field hanya dicari di **zonanya**:
+
+| Field | Zona |
+|---|---|
+| Judul, jenis, nomor, tahun, tentang | Halaman pertama, mulai dari baris jenis (`UNDANG-UNDANG ...`, `PERATURAN PEMERINTAH ...`, lihat `JENIS_PERATURAN`) yang diikuti `NOMOR ...`, sampai `DENGAN RAHMAT` / `PRESIDEN REPUBLIK INDONESIA,` / `Menimbang`. Format salinan BPHN lama `UNDANG-UNDANG (UU) 1946 No. 18` juga dikenali. |
+| Tempat, tanggal, pejabat penetapan | Baris yang **diawali** `Disahkan di` / `Ditetapkan di`, lalu `pada tanggal ...` (dalam 2 baris), jabatan (sampai baris berakhiran `,`/`.`), `ttd.` (opsional), dan nama. Hanya penandatangan pertama yang diambil. |
+| Tempat, tanggal, pejabat pengundangan | Sama, dengan anchor `Diundangkan [di ...]` / `Diumumkan`. Blok boleh terpotong ke halaman berikutnya (uu18-1946). |
+| Nomor & tahun LN | Baris kapital `LEMBARAN NEGARA [REPUBLIK INDONESIA] TAHUN y NOMOR n` (atau `NOMOR n TAHUN y`) **setelah** blok tanda tangan, atau header halaman 1 format LN (`No.41, 2022`). Tahun pengundangan diambil dari tahun LN; kalau LN tidak ada, dari tanggal pengundangan. |
+| Nomor TLN | `TAMBAHAN LEMBARAN NEGARA ... NOMOR n` setelah blok tanda tangan, atau `(Penjelasan dalam Tambahan Lembaran Negara ... Nomor n)` di header halaman 1. |
+
+Tanggal dinormalisasi ke ISO. Ejaan bulan lama juga dikenali (`Pebruari`, `Nopember`,
+`Djuli`, ...). Kode jenis (`UU`, `PP`, `PERPRES`, ...) diambil dari `JENIS_PERATURAN`.
+
+**Cek konsistensi** menghasilkan `METADATA_MISMATCH` (status `HIGH`), yang ditandai
+kotak merah tepat di nilai yang bermasalah:
+
+- jenis/nomor/tahun di judul Penjelasan (`PENJELASAN ATAS ...`) atau header Lampiran
+  berbeda dengan judul peraturan. Contoh nyata: uu4-1955 hal. 6 menulis
+  `NOMOR 4 TAHUN 1995`;
+- tahun penetapan berbeda dengan tahun di judul;
+- tanggal pengundangan lebih awal dari tanggal penetapan;
+- tahun LN berbeda dengan tahun tanggal pengundangan;
+- header berjalan (`2022, No.41`) atau header halaman 1 berbeda dengan nomor/tahun LN;
+- tanggal atau nama bulan tidak valid.
+
+Field wajib yang tidak ditemukan dilaporkan sebagai `METADATA_MISSING` berstatus `REVIEW`,
+dengan label margin di halaman judul. Field opsional (tempat pengundangan, tahun
+pengundangan, LN, TLN) yang tidak ditemukan berstatus `INFO` dan hanya tercatat di CSV,
+karena salinan lama memang sering tidak memuatnya (uu18-1946 tanpa LN/TLN; pengundangan
+uu4-1955 tidak menyebut tempat).
+
+Output `<stem>_metadata.csv` berisi satu baris per field, termasuk yang `MISSING`, lalu
+temuan `MISMATCH`. Kolomnya: `field, label, group, value, normalized, page, x0, y0, x1,
+y1, status, category, detail`. Kolom `normalized` berisi bentuk baku (tanggal ISO, kode
+jenis), atau nilai pembanding untuk `MISMATCH`. Endpoint web mengembalikan isi CSV ini
+di field `metadata`, dan halaman web menampilkannya sebagai tabel.
+
+Batasan:
+
+- Pola zona diverifikasi pada 5 UU di `input/` (format 1946 BPHN, 1955, 1994, 2010, dan
+  LN 2022). Jenis lain (PP, Perpres, Permen, Perda) sudah dikenali sebagai jenis, tetapi
+  belum diuji dengan sampel nyata. Kop yang berbeda, misalnya nama kementerian di atas
+  judul atau nomor tanpa kata `TAHUN`, mungkin perlu penyesuaian.
+- Kalau blok tanda tangan tidak ditemukan, LN hanya dicari di header halaman 1. Tidak
+  ada zona lain yang aman dari sitasi LN di batang tubuh.
+- Halaman OCR dengan salah baca pada kata anchor (`Disahkan`, `NOMOR`, `pada tanggal`)
+  menyebabkan field terkait dilaporkan `MISSING`.
 
 ## Batasan V1
 

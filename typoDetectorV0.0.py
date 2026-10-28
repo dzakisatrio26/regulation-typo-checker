@@ -7,6 +7,7 @@ Lihat typo_detector_v0.md untuk spesifikasi dasar (V0).
 """
 
 import argparse
+import bisect
 import io
 import os
 import re
@@ -14,6 +15,7 @@ import sys
 import unicodedata
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass
+from datetime import date
 from pathlib import Path
 from typing import Optional
 
@@ -117,6 +119,11 @@ OCR_REVIEW_COLOR = (0.6, 0.2, 0.8)  # ungu - selisih OCR yang tidak dijelaskan p
 OCR_ARTIFACT_COLOR = (0.8, 0.6, 1)  # ungu muda - kemungkinan besar salah baca OCR
 OCR_UNCERTAIN_COLOR = (0.5, 0.5, 0.5)  # abu-abu - OCR confidence rendah
 INFO_COLOR = (0.6, 0.6, 0.6)  # abu-abu - kategori informatif lain
+# Metadata peraturan: 3 grup warna yang sengaja tidak mirip warna kategori kata.
+META_IDENTITAS_COLOR = (0.45, 0.6, 0)  # hijau zaitun - judul, jenis, nomor, tahun, tentang
+META_PENETAPAN_COLOR = (0.65, 0.4, 0.1)  # cokelat - tempat/tanggal/pejabat penetapan
+META_PENGUNDANGAN_COLOR = (0.15, 0.2, 0.6)  # biru navy - pengundangan, LN, TLN
+METADATA_MISSING_COLOR = (0.35, 0.35, 0.35)  # abu-abu gelap - metadata wajib tidak ditemukan
 STATUS_COLORS = {"HIGH": HIGH_COLOR, "REVIEW": REVIEW_COLOR, "INFO": INFO_COLOR}
 CATEGORY_COLORS = {
     "HISTORICAL_SPELLING": HISTORICAL_COLOR,
@@ -127,6 +134,11 @@ CATEGORY_COLORS = {
     "OCR_REVIEW": OCR_REVIEW_COLOR,
     "OCR_ARTIFACT": OCR_ARTIFACT_COLOR,
     "OCR_UNCERTAIN": OCR_UNCERTAIN_COLOR,
+    "META_IDENTITAS": META_IDENTITAS_COLOR,
+    "META_PENETAPAN": META_PENETAPAN_COLOR,
+    "META_PENGUNDANGAN": META_PENGUNDANGAN_COLOR,
+    "METADATA_MISMATCH": HIGH_COLOR,
+    "METADATA_MISSING": METADATA_MISSING_COLOR,
 }
 # Pada halaman OCR, kata yang mirip kata valid jauh lebih mungkin salah baca
 # OCR daripada typo dokumen. Kategori ini tetap ada di CSV, tapi tidak
@@ -161,6 +173,16 @@ MARGIN_NOTE_GUTTER = 28
 MARGIN_NOTE_FONTSIZE = 6.5
 MARGIN_NOTE_GAP = 2  # pt, jarak vertikal minimal antar label
 MARGIN_NOTE_MAX_CHARS = 44  # per baris label; sisanya dipotong dengan "..."
+
+# --- Deteksi metadata peraturan (judul, penetapan, pengundangan, LN/TLN) ---
+DETECT_METADATA = True
+# Baris visual dipecah pada celah horizontal selebar ini: blok tanda tangan
+# bisa sejajar dengan teks lain di kolom kiri (mis. "Salinan sesuai dengan
+# aslinya"), dan anchor "Disahkan di ..." harus tetap berada di awal baris.
+METADATA_COLUMN_GAP = 40  # pt
+METADATA_TITLE_MAX_ROWS = 15  # batas baris blok judul (jenis s.d. akhir "tentang")
+METADATA_SIGNER_MAX_ROWS = 6  # batas baris jabatan + "ttd." + nama setelah baris tanggal
+METADATA_RECT_PADDING = 1.5  # pt, jarak kotak metadata dari teks
 
 # --- Konfigurasi OCR (fallback untuk halaman tanpa text layer / hasil scan) ---
 OCR_LANG = "ind"
@@ -244,6 +266,7 @@ class TypoCandidate:
     # Bbox per potongan untuk kata yang digabung lintas baris ("sebagai-" + "mana"):
     # highlight per potongan, bukan satu kotak gabungan yang menutupi dua baris penuh.
     bboxes: tuple = ()
+    field_label: str = ""  # nama field untuk kandidat metadata ("Nomor", "Pejabat penetapan", ...)
 
 
 class KbbiStemmer:
@@ -1324,12 +1347,39 @@ def _highlight_color(candidate: TypoCandidate) -> tuple:
     return _lighten(_candidate_color(candidate), 0.5)
 
 
-def _truncate(text: str, limit: int = MARGIN_NOTE_MAX_CHARS) -> str:
-    return text if len(text) <= limit else text[: limit - 3] + "..."
+def _truncate(text: str, limit: int = MARGIN_NOTE_MAX_CHARS, max_width: Optional[float] = None) -> str:
+    """
+    Potong teks label ke `limit` karakter, dan - kalau `max_width` diberikan -
+    sampai muat selebar itu (pt, font label). Batas karakter saja tidak cukup
+    untuk teks kapital ("MENTERI HUKUM DAN HAK ASASI MANUSIA REPUBLIK ...")
+    yang jauh lebih lebar dan meluber ke baris ketiga label.
+    """
+    if len(text) > limit:
+        text = text[: limit - 3] + "..."
+    if max_width is None:
+        return text
+    while len(text) > 4 and fitz.get_text_length(text, fontname="helv", fontsize=MARGIN_NOTE_FONTSIZE) > max_width:
+        text = text.rstrip(".")[:-1] + "..."
+    return text
+
+
+def _metadata_note_lines(candidate: TypoCandidate) -> tuple:
+    """(judul, isi) label metadata: grup/kategori + nama field, lalu nilainya."""
+    group = candidate.category[len("META_"):] if candidate.category.startswith("META_") else candidate.category
+    header = f"{group}: {candidate.field_label}"
+    if candidate.category == METADATA_MISSING:
+        body = candidate.detail
+    elif candidate.category == METADATA_MISMATCH and candidate.suggestion:
+        body = f"{candidate.original_word} -> {candidate.suggestion}"
+    else:
+        body = candidate.original_word
+    return header, body
 
 
 def _note_lines(candidate: TypoCandidate) -> tuple:
     """(judul, isi) label: kategori/status, lalu kata asli -> saran."""
+    if candidate.category in METADATA_CATEGORIES:
+        return _metadata_note_lines(candidate)
     header = candidate.category if candidate.status == "INFO" else f"{candidate.category} {candidate.status}"
     if candidate.suggestion:
         body = f"{candidate.original_word} -> {candidate.suggestion}"
@@ -1343,6 +1393,13 @@ def _note_lines(candidate: TypoCandidate) -> tuple:
 def _popup_text(candidate: TypoCandidate) -> str:
     """Keterangan lengkap untuk popup highlight."""
     header, body = _note_lines(candidate)
+    if candidate.category in METADATA_CATEGORIES:
+        lines = [header, body]
+        if candidate.suggestion and candidate.category != METADATA_MISMATCH:
+            lines.append(f"nilai baku: {candidate.suggestion}")
+        if candidate.detail and candidate.category != METADATA_MISSING:
+            lines.append(candidate.detail)
+        return "\n".join(lines)
     lines = [header, body, f"similarity: {candidate.similarity:.1f}"]
     if candidate.alternatives:
         lines.append("alternatif: " + candidate.alternatives.replace("|", ", "))
@@ -1353,12 +1410,46 @@ def _popup_text(candidate: TypoCandidate) -> str:
     return "\n".join(lines)
 
 
+def _box_metadata(page: fitz.Page, candidate: TypoCandidate) -> None:
+    """
+    Metadata ditandai kotak garis, supaya kata di judul yang juga kena
+    highlight typo/encoding ("UNDANGÄUNDANG") tetap terlihat dua lapis.
+    Keterangannya dipasang di highlight pucat di bawah kotak, bukan di kotaknya:
+    viewer (Edge, Acrobat) hanya menganggap garis tepi kotak tanpa isian
+    sebagai area hover/klik, sehingga popup kotak praktis tidak bisa dibuka.
+    METADATA_MISSING tidak punya lokasi - hanya label margin.
+
+    Highlight selalu per baris: satu highlight setinggi blok judul digambar
+    viewer sebagai oval besar (ujung highlight dibulatkan sebanding tingginya).
+    Kotaknya juga per baris, kecuali blok judul yang memakai satu kotak
+    gabungan (`candidate.bbox`, diisi metadata_candidates).
+    """
+    if candidate.category == METADATA_MISSING:
+        return
+    bboxes = candidate.bboxes or (candidate.bbox,)
+    color = _candidate_color(candidate)
+    highlight = page.add_highlight_annot([fitz.Rect(*bbox) for bbox in bboxes])
+    highlight.set_colors(stroke=_lighten(color, 0.2))
+    highlight.set_info(content=_popup_text(candidate))
+    highlight.update()
+    pad = METADATA_RECT_PADDING
+    frames = (candidate.bbox,) if candidate.field_label == _METADATA_FIELD_INFO["judul"][0] else bboxes
+    for bbox in frames:
+        annot = page.add_rect_annot(fitz.Rect(*bbox) + (-pad, -pad, pad, pad))
+        annot.set_colors(stroke=color)
+        annot.set_border(width=0.8)
+        annot.update()
+
+
 def highlight_candidates(doc: fitz.Document, candidates: list, show_ocr_noise: bool = False) -> None:
     """Highlight candidates using category colors, with status as fallback."""
     for candidate in candidates:
         if not _is_highlighted(candidate, show_ocr_noise):
             continue
         page = doc[candidate.page - 1]
+        if candidate.category in METADATA_CATEGORIES:
+            _box_metadata(page, candidate)
+            continue
         rects = [fitz.Rect(*bbox) for bbox in candidate.bboxes] or [fitz.Rect(*candidate.bbox)]
         annot = page.add_highlight_annot(rects)
         annot.set_colors(stroke=_highlight_color(candidate))
@@ -1451,7 +1542,8 @@ def add_margin_notes(
             header, body = _note_lines(candidate)
             annot = page.add_freetext_annot(
                 rect,
-                f"{_truncate(header)}\n{_truncate(body)}",
+                # Lebar dikurangi padding bawaan FreeText supaya teks tidak terlipat.
+                f"{_truncate(header, max_width=rect.width - 6)}\n{_truncate(body, max_width=rect.width - 6)}",
                 fontsize=MARGIN_NOTE_FONTSIZE,
                 fontname="helv",
                 text_color=(0, 0, 0),
@@ -1559,6 +1651,596 @@ def detect_document_year(pdf_path: Path, doc: fitz.Document) -> Optional[int]:
     return None
 
 
+# =============================================================================
+# Deteksi metadata peraturan
+# =============================================================================
+# Dokumen peraturan sangat berpola, tetapi teks metadata juga muncul di tempat
+# yang salah untuk diambil: sitasi "Mengingat" ("(Lembaran Negara Republik
+# Indonesia Tahun 2004 Nomor 53, ..."), LN di dalam judul uu4-1955 ("(LEMBARAN-
+# NEGARA NO. 59 TAHUN 1952)"), atau "ditetapkan" di batang tubuh. Karena itu
+# setiap field dicari di zonanya (blok judul hal. 1, blok tanda tangan, setelah
+# blok tanda tangan / header hal. 1 untuk LN-TLN), bukan dengan regex global.
+
+METADATA_MISMATCH = "METADATA_MISMATCH"
+METADATA_MISSING = "METADATA_MISSING"
+METADATA_GROUP_CATEGORIES = {
+    "IDENTITAS": "META_IDENTITAS",
+    "PENETAPAN": "META_PENETAPAN",
+    "PENGUNDANGAN": "META_PENGUNDANGAN",
+}
+METADATA_CATEGORIES = set(METADATA_GROUP_CATEGORIES.values()) | {METADATA_MISMATCH, METADATA_MISSING}
+
+# (key, label, grup, wajib). Field wajib yang tidak ditemukan dilaporkan
+# METADATA_MISSING berstatus REVIEW (diberi label margin di hal. 1); field
+# opsional hanya tercatat di CSV - salinan BPHN lama (uu18-1946) tidak memuat
+# LN/TLN, dan pengundangan UU 1946-1955 tidak menyebut tempat.
+METADATA_FIELDS = (
+    ("judul", "Judul", "IDENTITAS", True),
+    ("jenis", "Jenis peraturan", "IDENTITAS", True),
+    ("nomor", "Nomor", "IDENTITAS", True),
+    ("tahun", "Tahun", "IDENTITAS", True),
+    ("tentang", "Tentang", "IDENTITAS", True),
+    ("tempat_penetapan", "Tempat penetapan", "PENETAPAN", True),
+    ("tanggal_penetapan", "Tanggal penetapan", "PENETAPAN", True),
+    ("pejabat_penetapan", "Pejabat penetapan", "PENETAPAN", True),
+    ("tempat_pengundangan", "Tempat pengundangan", "PENGUNDANGAN", False),
+    ("tanggal_pengundangan", "Tanggal pengundangan", "PENGUNDANGAN", True),
+    ("pejabat_pengundangan", "Pejabat pengundangan", "PENGUNDANGAN", True),
+    ("tahun_pengundangan", "Tahun pengundangan", "PENGUNDANGAN", False),
+    ("nomor_ln", "Nomor Lembaran Negara", "PENGUNDANGAN", False),
+    ("nomor_tln", "Nomor Tambahan LN", "PENGUNDANGAN", False),
+)
+_METADATA_FIELD_INFO = {key: (label, group) for key, label, group, _ in METADATA_FIELDS}
+
+# Jenis peraturan (awal baris judul, huruf kapital) -> kode singkat.
+JENIS_PERATURAN = {
+    "UNDANG-UNDANG DARURAT": "UUDRT",
+    "UNDANG-UNDANG": "UU",
+    "PERATURAN PEMERINTAH PENGGANTI UNDANG-UNDANG": "PERPU",
+    "PERATURAN PEMERINTAH": "PP",
+    "PERATURAN PRESIDEN": "PERPRES",
+    "PENETAPAN PRESIDEN": "PENPRES",
+    "KEPUTUSAN PRESIDEN": "KEPPRES",
+    "INSTRUKSI PRESIDEN": "INPRES",
+    "PERATURAN MENTERI": "PERMEN",
+    "KEPUTUSAN MENTERI": "KEPMEN",
+    "PERATURAN BADAN": "PERBAN",
+    "PERATURAN LEMBAGA": "PERLEM",
+    "PERATURAN MAHKAMAH AGUNG": "PERMA",
+    "PERATURAN BANK INDONESIA": "PBI",
+    "PERATURAN OTORITAS JASA KEUANGAN": "POJK",
+    "PERATURAN DAERAH": "PERDA",
+    "PERATURAN GUBERNUR": "PERGUB",
+    "PERATURAN BUPATI": "PERBUP",
+    "PERATURAN WALIKOTA": "PERWALI",
+    "PERATURAN WALI KOTA": "PERWALI",
+}
+_JENIS_KEYS = sorted(JENIS_PERATURAN, key=len, reverse=True)
+_JENIS_ALT = "|".join(re.escape(key) for key in _JENIS_KEYS)
+_JENIS_ROW_PATTERN = re.compile(rf"^(?:{_JENIS_ALT})\b")
+# Format salinan BPHN lama: "UNDANG-UNDANG (UU)  1946 No. 18 (18/1946)".
+_BPHN_TITLE_PATTERN = re.compile(
+    rf"^(?P<jenis>{_JENIS_ALT})\s*\((?P<kode>[A-Z]+)\)\s+(?P<tahun>(?:18|19|20)\d{{2}})\s+No\.?\s*(?P<nomor>[\w./-]+)"
+)
+# Tahun opsional: Permen sering bernomor "12/PMK.010/2020" tanpa "TAHUN".
+_TITLE_NOMOR_PATTERN = re.compile(
+    r"^NOMOR\s*:?\s+(?P<nomor>[\w./-]+?)\.?(?:\s+TAHUN\s+(?P<tahun>(?:18|19|20)\d{2}))?(?=\s|$)"
+)
+_TITLE_TENTANG_PATTERN = re.compile(r"^TENTANG\b\s*")
+_TITLE_END_PATTERN = re.compile(
+    r"^(?:DENGAN\s+RAHMAT|PRESIDEN\s+REPUBLIK\s+INDONESIA\s*,|Menimbang|MENIMBANG|MEMUTUSKAN|Memutuskan)"
+)
+# Anchor blok tanda tangan: D kapital di awal baris, supaya "ditetapkan"/
+# "diundangkan" di batang tubuh tidak ikut.
+_PENETAPAN_ANCHOR = re.compile(
+    r"^(?:Disahkan|Ditetapkan|DISAHKAN|DITETAPKAN)\s+(?:di|DI)\s+(?P<tempat>[^\n]+?)[ .,]*$", re.M
+)
+_PENGUNDANGAN_ANCHOR = re.compile(
+    r"^(?:Diundangkan|Diumumkan|DIUNDANGKAN|DIUMUMKAN)(?:\s+(?:di|DI)\s+(?P<tempat>[^\n]+?))?[ .,]*$", re.M
+)
+_TANGGAL_PATTERN = re.compile(r"pada\s+tanggal\s+(?P<tanggal>\d{1,2}\s+[^\W\d_]+\s+(?:18|19|20)\d{2})", re.I)
+_TTD_PATTERN = re.compile(r"^\(?ttd\.?\)?$", re.I)
+_LN_PATTERNS = (
+    re.compile(
+        r"^LEMBARAN[\s-]+NEGARA(?:\s+REPUBLIK\s+INDONESIA)?\s+TAHUN\s+(?P<tahun>\d{4})\s+(?:NOMOR|NO\.?)\s*(?P<nomor>\d+)",
+        re.M,
+    ),
+    re.compile(
+        r"^LEMBARAN[\s-]+NEGARA(?:\s+REPUBLIK\s+INDONESIA)?\s+(?:NOMOR|NO\.?)\s*(?P<nomor>\d+)\s+TAHUN\s+(?P<tahun>\d{4})",
+        re.M,
+    ),
+)
+_TLN_PATTERN = re.compile(
+    r"^TAMBAHAN\s+LEMBARAN[\s-]+NEGARA(?:\s+REPUBLIK\s+INDONESIA)?\s+(?:NOMOR|NO\.?)\s*(?P<nomor>\d+)", re.M
+)
+# Header hal. 1 format LN (UU 3/2022): "LEMBARAN NEGARA / REPUBLIK INDONESIA /
+# No.41, 2022 / ... (Penjelasan dalam Tambahan Lembaran Negara Republik
+# Indonesia Nomor 6766)". Hanya dicari sebelum blok judul.
+_HEADER_LN_PATTERN = re.compile(r"\bNo\.\s*(?P<nomor>\d+)\s*,\s*(?P<tahun>(?:18|19|20)\d{2})\b")
+_HEADER_TLN_PATTERN = re.compile(
+    r"Tambahan\s+Lembaran\s+Negara(?:\s+Republik\s+Indonesia)?\s+Nomor\s+(?P<nomor>\d+)", re.I
+)
+# Header berjalan format LN: "2022, No.41".
+_RUNNING_HEADER_PATTERN = re.compile(r"^(?P<tahun>(?:18|19|20)\d{2}),\s*No\.\s*(?P<nomor>\d+)\b", re.M)
+_REFERENCE_TITLE_TAIL = (
+    r"\s+(?P<jenis>[^\n]+?(?:\n[^\n]+?)?)\s+NOMOR\s+(?P<nomor>[\w./-]+?)\.?\s+TAHUN\s+(?P<tahun>(?:18|19|20)\d{2})"
+)
+_PENJELASAN_PATTERN = re.compile(r"^PENJELASAN\s+ATAS" + _REFERENCE_TITLE_TAIL, re.M)
+_LAMPIRAN_PATTERN = re.compile(r"^LAMPIRAN(?:\s+[IVXLC]+)?" + _REFERENCE_TITLE_TAIL, re.M)
+
+# Nama bulan, termasuk ejaan lama yang dipakai di sampel ("Nopember" UU 10/1994).
+_BULAN = {
+    "januari": 1, "djanuari": 1, "pebruari": 2, "februari": 2, "maret": 3, "april": 4, "mei": 5,
+    "juni": 6, "djuni": 6, "juli": 7, "djuli": 7, "agustus": 8, "augustus": 8, "september": 9,
+    "oktober": 10, "nopember": 11, "november": 11, "desember": 12, "december": 12,
+}
+
+
+@dataclass
+class MetadataField:
+    field: str
+    label: str
+    group: str  # "IDENTITAS" | "PENETAPAN" | "PENGUNDANGAN"
+    value: str = ""
+    normalized: str = ""  # bentuk baku (kode jenis, tanggal ISO) atau nilai pembanding untuk MISMATCH
+    page: int = 0
+    bboxes: tuple = ()  # satu rect per baris visual
+    status: str = "INFO"
+    category: str = ""
+    detail: str = ""
+
+
+def _visual_rows(words: list) -> list:
+    """
+    Kelompokkan kata jadi baris visual (overlap vertikal >= 50%, sama seperti
+    _row_right_edge), urut kiri ke kanan, lalu pecah pada celah horizontal >=
+    METADATA_COLUMN_GAP. Pada teks rata kiri-kanan PyMuPDF memecah satu baris
+    jadi banyak "line" (tiap kata baris "Menimbang" uu4-1955 jadi line sendiri),
+    jadi nomor block/line tidak bisa dipakai.
+    """
+    rows = []
+    for item in sorted(words, key=lambda w: ((w["bbox"][1] + w["bbox"][3]) / 2, w["bbox"][0])):
+        y0, y1 = item["bbox"][1], item["bbox"][3]
+        if rows:
+            row_y0, row_y1 = rows[-1][0]
+            overlap = min(y1, row_y1) - max(y0, row_y0)
+            if overlap >= 0.5 * max(min(y1 - y0, row_y1 - row_y0), 0.1):
+                rows[-1][1].append(item)
+                continue
+        rows.append(((y0, y1), [item]))
+
+    segments = []
+    for _, row in rows:
+        row.sort(key=lambda w: w["bbox"][0])
+        current = [row[0]]
+        for item in row[1:]:
+            if item["bbox"][0] - current[-1]["bbox"][2] >= METADATA_COLUMN_GAP:
+                segments.append(current)
+                current = []
+            current.append(item)
+        segments.append(current)
+    return segments
+
+
+class _DocumentText:
+    """
+    Teks seluruh dokumen sebagai baris visual dipisah "\\n", plus pemetaan
+    offset karakter -> kata (bbox), supaya hasil regex bisa ditandai tepat di
+    PDF. Baris semua halaman disambung jadi satu aliran: blok tanda tangan
+    uu18-1946 terpotong dari hal. 4 ke hal. 5.
+    """
+
+    def __init__(self, pages: list):
+        parts = []
+        self.spans = []  # (start, end, page, row, bbox)
+        self.rows = []  # (start, end, page)
+        pos = 0
+        for page_number, words, _ in pages:
+            for row in _visual_rows(words):
+                row_start = pos
+                for k, item in enumerate(row):
+                    if k:
+                        parts.append(" ")
+                        pos += 1
+                    text = _normalize_dashes(item["text"])
+                    parts.append(text)
+                    self.spans.append((pos, pos + len(text), page_number, len(self.rows), item["bbox"]))
+                    pos += len(text)
+                self.rows.append((row_start, pos, page_number))
+                parts.append("\n")
+                pos += 1
+        self.text = "".join(parts)
+        self._span_starts = [span[0] for span in self.spans]
+        self._row_starts = [row[0] for row in self.rows]
+
+    def row_index(self, offset: int) -> int:
+        return max(0, bisect.bisect_right(self._row_starts, offset) - 1)
+
+    def row_text(self, index: int) -> str:
+        start, end, _ = self.rows[index]
+        return self.text[start:end]
+
+    def locate(self, start: int, end: int) -> tuple:
+        """(halaman, rect per baris) untuk rentang karakter; baris di halaman lain dibuang."""
+        rects = {}
+        page = 0
+        index = max(0, bisect.bisect_right(self._span_starts, start) - 1)
+        while index < len(self.spans) and self.spans[index][0] < end:
+            span_start, span_end, page_number, row, bbox = self.spans[index]
+            index += 1
+            if span_end <= start:
+                continue
+            if not page:
+                page = page_number
+            if page_number != page:
+                continue
+            rect = fitz.Rect(*bbox)
+            rects[row] = rects[row] | rect if row in rects else rect
+        return page, tuple(tuple(rect) for rect in rects.values())
+
+
+def _clean_value(text: str) -> str:
+    # Tanda hubung di ujung baris tetap menyambung ("LEMBARAN-" / "NEGARA" di judul uu4-1955).
+    return re.sub(r"\s+", " ", re.sub(r"-[ ]*\n\s*", "-", text)).strip(" ,.;:")
+
+
+def _jenis_code(text: str) -> str:
+    text = re.sub(r"\s+", " ", text).upper()
+    return next((JENIS_PERATURAN[key] for key in _JENIS_KEYS if text.startswith(key)), "")
+
+
+def _parse_tanggal(text: str):
+    """"9 Nopember 1994" -> date(1994, 11, 9), atau None kalau bulan/tanggal tidak valid."""
+    match = re.fullmatch(r"(\d{1,2})\s+([^\W\d_]+)\s+(\d{4})", re.sub(r"\s+", " ", text.strip(" ,.")))
+    if not match or match.group(2).lower() not in _BULAN:
+        return None
+    try:
+        return date(int(match.group(3)), _BULAN[match.group(2).lower()], int(match.group(1)))
+    except ValueError:
+        return None
+
+
+def _normalize_nomor(nomor: str) -> str:
+    return nomor.strip(" .").lstrip("0") or nomor
+
+
+def _find_title_block(doc: _DocumentText) -> Optional[dict]:
+    """
+    Blok judul di halaman pertama: baris jenis peraturan (diikuti baris
+    "NOMOR ..." dalam 3 baris), sampai baris sebelum "DENGAN RAHMAT" /
+    "PRESIDEN REPUBLIK INDONESIA," / "Menimbang". Kop "PRESIDEN / REPUBLIK
+    INDONESIA" tanpa koma di atas judul (UU 10/1994) dan header LN (UU 3/2022)
+    dilewati karena bukan baris jenis. Return posisi karakter tiap bagian.
+    """
+    if not doc.rows:
+        return None
+    first_page = doc.rows[0][2]
+    for i, (row_start, row_end, page) in enumerate(doc.rows):
+        if page != first_page:
+            break
+        row = doc.row_text(i)
+        bphn = _BPHN_TITLE_PATTERN.match(row)
+        nomor_row = None
+        if not bphn:
+            if not _JENIS_ROW_PATTERN.match(row):
+                continue
+            nomor_row = next(
+                (j for j in range(i + 1, min(i + 4, len(doc.rows))) if _TITLE_NOMOR_PATTERN.match(doc.row_text(j))),
+                None,
+            )
+            if nomor_row is None:
+                continue
+
+        block = {"start": row_start}
+        if bphn:
+            block["jenis"] = (row_start + bphn.start("jenis"), row_start + bphn.end("jenis"))
+            block["nomor"] = (row_start + bphn.start("nomor"), row_start + bphn.end("nomor"))
+            block["tahun"] = (row_start + bphn.start("tahun"), row_start + bphn.end("tahun"))
+            tentang_row, tentang_offset = i + 1, 0
+        else:
+            block["jenis"] = (row_start, doc.rows[nomor_row - 1][1])
+            nomor_start = doc.rows[nomor_row][0]
+            match = _TITLE_NOMOR_PATTERN.match(doc.row_text(nomor_row))
+            block["nomor"] = (nomor_start + match.start("nomor"), nomor_start + match.end("nomor"))
+            if match.group("tahun"):
+                block["tahun"] = (nomor_start + match.start("tahun"), nomor_start + match.end("tahun"))
+            else:
+                year = re.search(r"(?:18|19|20)\d{2}$", match.group("nomor"))
+                if year:
+                    block["tahun"] = (block["nomor"][0] + year.start(), block["nomor"][1])
+            tentang_row, tentang_offset = nomor_row + 1, 0
+            if tentang_row < len(doc.rows):
+                tentang = _TITLE_TENTANG_PATTERN.match(doc.row_text(tentang_row))
+                if tentang:
+                    tentang_offset = tentang.end()
+                    if tentang_offset == len(doc.row_text(tentang_row)):
+                        tentang_row, tentang_offset = tentang_row + 1, 0
+
+        end_row = tentang_row
+        while (
+            end_row < len(doc.rows)
+            and end_row - i < METADATA_TITLE_MAX_ROWS
+            and doc.rows[end_row][2] == first_page
+            and not _TITLE_END_PATTERN.match(doc.row_text(end_row))
+        ):
+            end_row += 1
+        if end_row > tentang_row:
+            block["tentang"] = (doc.rows[tentang_row][0] + tentang_offset, doc.rows[end_row - 1][1])
+        block["end"] = doc.rows[end_row - 1][1] if end_row > i else row_end
+        return block
+    return None
+
+
+def _find_signature(doc: _DocumentText, anchor_pattern, start: int, end: Optional[int] = None) -> Optional[dict]:
+    """
+    Blok tanda tangan pertama setelah `start`: baris anchor ("Disahkan di
+    Jakarta"), "pada tanggal ..." dalam 2 baris, lalu jabatan (sampai baris
+    berakhiran "," atau "."), "ttd." (opsional), dan nama. Hanya penandatangan
+    pertama yang diambil (uu4-1955 juga ditandatangani "Menteri Keuangan, ttd.
+    ONG ENG DIE.").
+    """
+    for anchor in anchor_pattern.finditer(doc.text, start, end if end is not None else len(doc.text)):
+        anchor_row = doc.row_index(anchor.start())
+        last_row = min(anchor_row + 2, len(doc.rows) - 1)
+        tanggal = _TANGGAL_PATTERN.search(doc.text, anchor.start(), doc.rows[last_row][1])
+        if not tanggal:
+            continue
+        block = {"start": anchor.start(), "tanggal": tanggal.span("tanggal")}
+        if anchor.group("tempat"):
+            block["tempat"] = anchor.span("tempat")
+
+        jabatan_rows, name_row, jabatan_done = [], None, False
+        row = doc.row_index(tanggal.end())
+        for j in range(row + 1, min(row + 1 + METADATA_SIGNER_MAX_ROWS, len(doc.rows))):
+            text = doc.row_text(j).strip()
+            if _PENETAPAN_ANCHOR.match(text) or _PENGUNDANGAN_ANCHOR.match(text):
+                break
+            if _TTD_PATTERN.match(text):
+                jabatan_done = bool(jabatan_rows)
+                continue
+            if not jabatan_done:
+                jabatan_rows.append(j)
+                jabatan_done = text.endswith((",", ".")) or len(jabatan_rows) == 3
+                continue
+            letters = [ch for ch in text if ch.isalpha()]
+            if len(letters) >= 2 and sum(ch.isupper() for ch in letters) / len(letters) >= 0.7:
+                name_row = j
+            break
+        if jabatan_rows:
+            block["jabatan"] = (doc.rows[jabatan_rows[0]][0], doc.rows[jabatan_rows[-1]][1])
+        if name_row is not None:
+            block["nama"] = (doc.rows[name_row][0], doc.rows[name_row][1])
+        block["end"] = doc.rows[name_row if name_row is not None else row][1]
+        return block
+    return None
+
+
+def detect_metadata(pages: list) -> list:
+    """
+    Ekstrak metadata peraturan dari `pages` ((page_number, words, source),
+    setelah apply_encoding_fixes dan sebelum rejoin_split_words) lalu periksa
+    konsistensinya. Return list MetadataField: satu per field di
+    METADATA_FIELDS (yang tidak ditemukan berkategori METADATA_MISSING), diikuti
+    temuan METADATA_MISMATCH.
+    """
+    doc = _DocumentText(pages)
+    text = doc.text
+    found = {}
+    issues = []
+
+    def put(key, span, value=None, normalized=""):
+        label, group = _METADATA_FIELD_INFO[key]
+        page, rects = doc.locate(*span)
+        value = _clean_value(text[span[0]:span[1]]) if value is None else value
+        found[key] = MetadataField(
+            key, label, group, value=value, normalized=normalized, page=page, bboxes=rects,
+            category=METADATA_GROUP_CATEGORIES[group],
+        )
+        return found[key]
+
+    def mismatch(group, label, span, value, expected, detail):
+        page, rects = doc.locate(*span)
+        issues.append(
+            MetadataField(
+                "mismatch", label, group, value=value, normalized=expected, page=page, bboxes=rects,
+                status="HIGH", category=METADATA_MISMATCH, detail=detail,
+            )
+        )
+
+    title = _find_title_block(doc)
+    search_from = 0
+    if title:
+        search_from = title["end"]
+        put("judul", (title["start"], title["end"]))
+        jenis_text = _clean_value(text[slice(*title["jenis"])])
+        put("jenis", title["jenis"], normalized=_jenis_code(jenis_text))
+        put("nomor", title["nomor"], normalized=_normalize_nomor(text[slice(*title["nomor"])]))
+        if "tahun" in title:
+            put("tahun", title["tahun"])
+        if "tentang" in title:
+            put("tentang", title["tentang"])
+
+    penetapan = _find_signature(doc, _PENETAPAN_ANCHOR, search_from)
+    pengundangan = _find_signature(doc, _PENGUNDANGAN_ANCHOR, penetapan["start"] if penetapan else search_from)
+    dates = {}
+    for prefix, block in (("penetapan", penetapan), ("pengundangan", pengundangan)):
+        if not block:
+            continue
+        if "tempat" in block:
+            put(f"tempat_{prefix}", block["tempat"])
+        tanggal_text = _clean_value(text[slice(*block["tanggal"])])
+        parsed = _parse_tanggal(tanggal_text)
+        field = put(f"tanggal_{prefix}", block["tanggal"], normalized=parsed.isoformat() if parsed else "")
+        if parsed:
+            dates[prefix] = (parsed, block["tanggal"])
+        else:
+            mismatch(field.group, field.label, block["tanggal"], tanggal_text, "", "tanggal atau nama bulan tidak valid")
+        if "jabatan" in block or "nama" in block:
+            parts = [_clean_value(text[slice(*block[part])]) for part in ("jabatan", "nama") if part in block]
+            span = (block.get("jabatan", block.get("nama"))[0], block.get("nama", block.get("jabatan"))[1])
+            field = put(f"pejabat_{prefix}", span, value=" / ".join(parts))
+            # Kotak jabatan dan nama saja, tanpa baris "ttd." di antaranya.
+            field.bboxes = tuple(
+                rect for part in ("jabatan", "nama") if part in block for rect in doc.locate(*block[part])[1]
+            )
+
+    # LN/TLN: setelah blok tanda tangan (huruf kapital di awal baris), atau di
+    # header hal. 1 sebelum blok judul (format LN). Tanpa blok tanda tangan
+    # tidak ada zona aman untuk baris LN, jadi hanya header yang dicari.
+    signatures = [block["end"] for block in (penetapan, pengundangan) if block]
+    after_signature = max(signatures) if signatures else len(text)
+    header_end = title["start"] if title else 0
+    ln = next((m for m in (p.search(text, after_signature) for p in _LN_PATTERNS) if m), None)
+    header_ln = _HEADER_LN_PATTERN.search(text, 0, header_end) if re.search(
+        r"LEMBARAN\s+NEGARA", text[:header_end]
+    ) else None
+    if ln and header_ln and (_normalize_nomor(ln.group("nomor")), ln.group("tahun")) != (
+        _normalize_nomor(header_ln.group("nomor")), header_ln.group("tahun")
+    ):
+        mismatch(
+            "PENGUNDANGAN", "Nomor LN (header hal. 1)", header_ln.span(), header_ln.group(0),
+            f"No.{ln.group('nomor')}, {ln.group('tahun')}", "header hal. 1 berbeda dengan baris Lembaran Negara",
+        )
+    ln = ln or header_ln
+    if ln:
+        put("nomor_ln", ln.span("nomor"), normalized=_normalize_nomor(ln.group("nomor")))
+        put("tahun_pengundangan", ln.span("tahun"))
+    elif "pengundangan" in dates:
+        parsed, span = dates["pengundangan"]
+        put("tahun_pengundangan", span, value=str(parsed.year))
+    tln = _TLN_PATTERN.search(text, after_signature) or _HEADER_TLN_PATTERN.search(text, 0, header_end)
+    if tln:
+        put("nomor_tln", tln.span("nomor"), normalized=_normalize_nomor(tln.group("nomor")))
+
+    # --- Cek konsistensi ---
+    if title:
+        expected = {
+            "jenis": found["jenis"].normalized,
+            "nomor": found["nomor"].normalized,
+            "tahun": found["tahun"].value if "tahun" in found else "",
+        }
+        for pattern, where in ((_PENJELASAN_PATTERN, "Penjelasan"), (_LAMPIRAN_PATTERN, "Lampiran")):
+            for match in pattern.finditer(text, search_from):
+                actual = {
+                    "jenis": _jenis_code(match.group("jenis")),
+                    "nomor": _normalize_nomor(match.group("nomor")),
+                    "tahun": match.group("tahun"),
+                }
+                for part, label in (("jenis", "Jenis"), ("nomor", "Nomor"), ("tahun", "Tahun")):
+                    if actual[part] and expected[part] and actual[part] != expected[part]:
+                        mismatch(
+                            "IDENTITAS", f"{label} ({where})", match.span(part), _clean_value(match.group(part)),
+                            expected[part], f"judul {where} berbeda dengan judul peraturan ({expected[part]})",
+                        )
+    if "tahun" in found and "penetapan" in dates:
+        parsed, span = dates["penetapan"]
+        if str(parsed.year) != found["tahun"].value:
+            mismatch(
+                "PENETAPAN", "Tahun penetapan", span, _clean_value(text[slice(*span)]), found["tahun"].value,
+                f"tahun penetapan {parsed.year} berbeda dengan tahun di judul ({found['tahun'].value})",
+            )
+    if "penetapan" in dates and "pengundangan" in dates and dates["pengundangan"][0] < dates["penetapan"][0]:
+        parsed, span = dates["pengundangan"]
+        mismatch(
+            "PENGUNDANGAN", "Tanggal pengundangan", span, _clean_value(text[slice(*span)]),
+            dates["penetapan"][0].isoformat(), "tanggal pengundangan sebelum tanggal penetapan",
+        )
+    if ln and "pengundangan" in dates and str(dates["pengundangan"][0].year) != ln.group("tahun"):
+        mismatch(
+            "PENGUNDANGAN", "Tahun Lembaran Negara", ln.span("tahun"), ln.group("tahun"),
+            str(dates["pengundangan"][0].year), "tahun LN berbeda dengan tahun tanggal pengundangan",
+        )
+    if ln:
+        for match in _RUNNING_HEADER_PATTERN.finditer(text):
+            if (_normalize_nomor(match.group("nomor")), match.group("tahun")) != (
+                found["nomor_ln"].normalized, found["tahun_pengundangan"].value
+            ):
+                mismatch(
+                    "PENGUNDANGAN", "Header halaman", match.span(), match.group(0),
+                    f"{found['tahun_pengundangan'].value}, No.{found['nomor_ln'].normalized}",
+                    "header halaman berbeda dengan nomor/tahun Lembaran Negara",
+                )
+
+    fields = []
+    for key, label, group, required in METADATA_FIELDS:
+        if key in found:
+            fields.append(found[key])
+        else:
+            fields.append(
+                MetadataField(
+                    key, label, group, status="REVIEW" if required else "INFO", category=METADATA_MISSING,
+                    detail="tidak ditemukan",
+                )
+            )
+    return fields + issues
+
+
+def metadata_candidates(fields: list, filename: str, first_page: int = 1) -> list:
+    """
+    TypoCandidate untuk penandaan PDF (kotak + label margin) dari hasil
+    detect_metadata(). METADATA_MISSING wajib (REVIEW) diberi label margin di
+    hal. pertama sejajar blok judul (atau di atas halaman kalau judul pun tidak
+    ditemukan); MISSING opsional hanya tercatat di CSV.
+    """
+    judul = next((f for f in fields if f.field == "judul" and f.bboxes), None)
+    anchor_page, anchor = (judul.page, judul.bboxes[0]) if judul else (first_page, (0, 0, 0, 0))
+    candidates = []
+    for field in fields:
+        if field.category == METADATA_MISSING:
+            if field.status != "REVIEW":
+                continue
+            page, bboxes = anchor_page, ()
+            bbox = anchor
+        elif field.bboxes:
+            page, bboxes, bbox = field.page, field.bboxes, field.bboxes[0]
+            if field.field == "judul":
+                # Blok judul diberi satu kotak gabungan (lihat _box_metadata);
+                # bagian-bagiannya (jenis, nomor, tentang) punya kotak sendiri.
+                union = fitz.Rect(bbox)
+                for rect in bboxes[1:]:
+                    union |= fitz.Rect(rect)
+                bbox = tuple(union)
+        else:
+            continue
+        suggestion = field.normalized if field.normalized != field.value else ""
+        candidates.append(
+            TypoCandidate(
+                file=filename,
+                page=page,
+                original_word=field.value,
+                suggestion=suggestion,
+                similarity=100.0,
+                bbox=bbox,
+                block=0,
+                line=0,
+                word=0,
+                status=field.status,
+                source="metadata",
+                category=field.category,
+                detail=field.detail,
+                bboxes=bboxes,
+                field_label=field.label,
+            )
+        )
+    return candidates
+
+
+def export_metadata_csv(fields: list, output_path: Path) -> None:
+    """Satu baris per field metadata (termasuk MISSING) plus temuan MISMATCH."""
+    rows = []
+    for field in fields:
+        row = asdict(field)
+        bboxes = row.pop("bboxes")
+        if bboxes:
+            union = fitz.Rect(bboxes[0])
+            for rect in bboxes[1:]:
+                union |= fitz.Rect(rect)
+            row["x0"], row["y0"], row["x1"], row["y1"] = tuple(union)
+        rows.append(row)
+    columns = ["field", "label", "group", "value", "normalized", "page", "x0", "y0", "x1", "y1", "status", "category", "detail"]
+    pd.DataFrame(rows, columns=columns).to_csv(output_path, index=False, encoding="utf-8-sig")
+
+
 def process_pdf(
     pdf_path: Path,
     output_dir: Path,
@@ -1614,6 +2296,12 @@ def process_pdf(
     if verbose and encoding_fixes:
         print(f"[ENCODING] {pdf_path.name}: " + ", ".join(f"'{ch}' -> '{r}'" for ch, r in encoding_fixes.items()))
 
+    # Metadata dibaca dari kata yang encoding-nya sudah diperbaiki ("UNDANG-UNDANG")
+    # tapi belum di-rejoin (bbox masih per kata). Kandidatnya sengaja terpisah dari
+    # all_candidates: tidak ikut frequency downgrade maupun _typos.csv/_summary.csv.
+    metadata_fields = detect_metadata(pages) if DETECT_METADATA else []
+    meta_candidates = metadata_candidates(metadata_fields, pdf_path.name, pages[0][0] if pages else 1)
+
     # Pass 2: rejoin + klasifikasi per halaman.
     pages = [
         (
@@ -1651,21 +2339,32 @@ def process_pdf(
 
     classify_ocr_candidates(all_candidates)
     apply_frequency_downgrade(all_candidates, FREQUENCY_THRESHOLD)
-    highlight_candidates(doc, all_candidates, SHOW_OCR_NOISE)
+    highlight_candidates(doc, all_candidates + meta_candidates, SHOW_OCR_NOISE)
     if MARGIN_NOTES:
         page_words = {page_number: words for page_number, words, _ in pages}
-        add_margin_notes(doc, all_candidates, SHOW_OCR_NOISE, page_words)
+        # Satu pemanggilan untuk semua kandidat: add_margin_notes memperlebar
+        # halaman tiap kali dipanggil.
+        add_margin_notes(doc, all_candidates + meta_candidates, SHOW_OCR_NOISE, page_words)
 
     stem = pdf_path.stem
     checked_pdf_path = output_dir / f"{stem}_checked.pdf"
     csv_path = output_dir / f"{stem}_typos.csv"
     summary_path = output_dir / f"{stem}_summary.csv"
+    metadata_path = output_dir / f"{stem}_metadata.csv"
 
     doc.save(checked_pdf_path)
     doc.close()
 
     export_csv(all_candidates, csv_path)
     export_summary_csv(all_candidates, summary_path, SHOW_OCR_NOISE)
+    if DETECT_METADATA:
+        export_metadata_csv(metadata_fields, metadata_path)
+    metadata = {f.field: f.value for f in metadata_fields if f.category in METADATA_GROUP_CATEGORIES.values()}
+    metadata_issues = sum(
+        1
+        for f in metadata_fields
+        if f.category == METADATA_MISMATCH or (f.category == METADATA_MISSING and f.status == "REVIEW")
+    )
 
     high_count = sum(1 for c in all_candidates if c.status == "HIGH")
     review_count = sum(1 for c in all_candidates if c.status == "REVIEW")
@@ -1682,6 +2381,16 @@ def process_pdf(
             f"{', ' + category_note if category_note else ''})"
             f"{era_note}{skip_note} -> {checked_pdf_path.name}, {csv_path.name}, {summary_path.name}"
         )
+        if DETECT_METADATA:
+            values = [
+                f"{label}={metadata[key]}"
+                for key, label in (
+                    ("nomor", "nomor"), ("tahun", "tahun"), ("tanggal_penetapan", "ditetapkan"),
+                    ("tanggal_pengundangan", "diundangkan"), ("nomor_ln", "LN"), ("nomor_tln", "TLN"),
+                )
+                if key in metadata
+            ]
+            print(f"[META] {pdf_path.name}: {', '.join(values)}; {metadata_issues} masalah -> {metadata_path.name}")
 
     return {
         "status": "ok",
@@ -1690,6 +2399,8 @@ def process_pdf(
         "review": review_count,
         "categories": dict(category_counts),
         "pages_skipped": pages_skipped,
+        "metadata": metadata,
+        "metadata_issues": metadata_issues,
     }
 
 
@@ -1770,7 +2481,7 @@ def build_corpus_lexicon(
 def main():
     global HIGH_THRESHOLD, REVIEW_THRESHOLD, MIN_WORD_LENGTH, OCR_LANG
     global OCR_DPI, NATIVE_TEXT_THRESHOLD, FREQUENCY_THRESHOLD, OCR_UNCERTAIN_THRESHOLD, SHOW_OCR_NOISE
-    global MARGIN_NOTES, SHOW_UNVERIFIED
+    global MARGIN_NOTES, SHOW_UNVERIFIED, DETECT_METADATA
 
     # PDF (terutama hasil OCR/simbol asing) bisa berisi karakter yang tidak ada
     # di codepage default console Windows (mis. minus unicode '−', huruf Sirilik).
@@ -1836,6 +2547,11 @@ def main():
         help="Jangan tambahkan kolom keterangan di kanan halaman (highlight saja)",
     )
     parser.add_argument(
+        "--no-metadata",
+        action="store_true",
+        help="Jangan deteksi metadata peraturan (judul, penetapan, pengundangan, LN/TLN) dan <stem>_metadata.csv",
+    )
+    parser.add_argument(
         "--build-corpus-lexicon",
         action="store_true",
         help="Bangun <dictionary>/corpus_terms.txt dari PDF di --input lalu keluar (tanpa deteksi typo)",
@@ -1860,6 +2576,7 @@ def main():
     SHOW_OCR_NOISE = args.show_ocr_noise
     MARGIN_NOTES = not args.no_margin_notes
     SHOW_UNVERIFIED = args.show_unverified
+    DETECT_METADATA = not args.no_metadata
 
     kbbi_path = args.kbbi or (args.dictionary / "kbbi.csv")
     legal_terms_path = args.legal_terms or (args.dictionary / "legal_terms.txt")

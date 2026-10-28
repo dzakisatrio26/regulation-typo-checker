@@ -9,6 +9,7 @@ Response JSON:
       "summary": {...}            # ringkasan dari process_pdf()
       "rows": [...],              # isi <stem>_typos.csv + kolom "highlighted"
       "summary_rows": [...],      # isi <stem>_summary.csv
+      "metadata": [...],          # isi <stem>_metadata.csv (judul, penetapan, pengundangan, LN/TLN)
       "checked_pdf": "<base64>"   # PDF dengan highlight + catatan margin
     }
 
@@ -95,6 +96,10 @@ def check_pdf(filename: str, data: bytes) -> dict:
         rows = td.pd.read_csv(output_dir / f"{stem}_typos.csv", encoding="utf-8-sig").fillna("")
         rows["highlighted"] = ~rows["category"].isin(hidden)
         summary_rows = td.pd.read_csv(output_dir / f"{stem}_summary.csv", encoding="utf-8-sig").fillna("")
+        # dtype=str: nomor seperti "0785" atau tanggal ISO tidak boleh diubah jadi angka.
+        metadata = td.pd.read_csv(
+            output_dir / f"{stem}_metadata.csv", encoding="utf-8-sig", dtype=str, keep_default_na=False
+        )
         checked_pdf = (output_dir / f"{stem}_checked.pdf").read_bytes()
     return {
         "file": filename,
@@ -102,6 +107,7 @@ def check_pdf(filename: str, data: bytes) -> dict:
         "summary": summary,
         "rows": rows.to_dict("records"),
         "summary_rows": summary_rows.to_dict("records"),
+        "metadata": metadata.to_dict("records"),
         "checked_pdf": base64.b64encode(checked_pdf).decode("ascii"),
     }
 
