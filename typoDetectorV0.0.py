@@ -84,7 +84,7 @@ CONFIX_MIN_PART_LENGTH = 4
 # tersimpan sebagai "Ä" sehingga "Undang-undang" terbaca "UndangÄundang").
 # Karakter non-ASCII di tengah kata dicoba diganti kandidat di bawah; kalau
 # >= ENCODING_VALID_RATIO token unik jadi valid, penggantian itu dipakai untuk
-# seluruh dokumen dan dilaporkan sekali sebagai ENCODING_ARTIFACT.
+# seluruh dokumen. Setiap kata yang diperbaiki ditandai ENCODING_ARTIFACT.
 ENCODING_MIN_TOKENS = 3
 ENCODING_VALID_RATIO = 0.6
 ENCODING_REPLACEMENT_CANDIDATES = ("-", "'")
@@ -188,6 +188,7 @@ _DASH_PATTERN = re.compile("[\u00ad\u2010\u2011\u2012\u2013\u2014\u2015\u2212]")
 _MULTI_HYPHEN_PATTERN = re.compile(r"-{2,}")
 _TRAILING_DASH_PATTERN = re.compile("[-\u00ad\u2010\u2011\u2012\u2013\u2014\u2015\u2212]+$")
 _ALPHA_WORD_PATTERN = re.compile(r"[^\W\d_]+(?:-[^\W\d_]+)*", flags=re.UNICODE)
+_ROMAN_NUMERAL_PATTERN = re.compile(r"[ivxlcdm]+")
 _YEAR_PATTERN = re.compile(r"(?<!\d)((?:18|19|20)\d{2})(?!\d)")
 _TITLE_YEAR_PATTERN = re.compile(r"TAHUN\s+((?:18|19|20)\d{2})(?!\d)", flags=re.IGNORECASE)
 
@@ -240,6 +241,9 @@ class TypoCandidate:
     ocr_confidence: Optional[float] = None
     alternatives: str = ""  # kandidat saran lain, dipisah "|"
     detail: str = ""  # alasan klasifikasi untuk reviewer
+    # Bbox per potongan untuk kata yang digabung lintas baris ("sebagai-" + "mana"):
+    # highlight per potongan, bukan satu kotak gabungan yang menutupi dua baris penuh.
+    bboxes: tuple = ()
 
 
 class KbbiStemmer:
@@ -470,48 +474,72 @@ def learn_encoding_fixes(pages: list, dict_set: set, stemmer) -> dict:
     return fixes
 
 
-def apply_encoding_fixes(pages: list, fixes: dict, filename: str) -> list:
+def _direct_encoding_repair(text: str, dict_set: set, stemmer) -> str:
     """
-    Terapkan hasil learn_encoding_fixes() ke kata-kata halaman native (mutasi
-    in-place; teks asli disimpan di "raw_text"), lalu return satu
-    TypoCandidate ENCODING_ARTIFACT per karakter - satu temuan level dokumen,
-    bukan satu baris per kata yang terdampak.
+    Perbaikan per kata, tanpa statistik dokumen: karakter non-ASCII di tengah
+    kata yang jika diganti salah satu ENCODING_REPLACEMENT_CANDIDATES langsung
+    menghasilkan kata valid ("buktiÄbukti" -> "bukti-bukti"). Menangkap dokumen
+    yang kemunculannya terlalu sedikit untuk dipelajari learn_encoding_fixes().
+    Huruf beraksen yang sah tidak lolos ("café" -> "caf-" tidak valid).
+    Return teks perbaikan, atau "" kalau tidak ada.
     """
-    if not fixes:
-        return []
-    occurrences = defaultdict(list)
+    normalized = _normalize_dashes(text)
+    for pos in range(1, len(normalized) - 1):
+        ch = normalized[pos]
+        if ord(ch) > 127 and normalized[pos - 1].isalpha() and normalized[pos + 1].isalpha():
+            for replacement in ENCODING_REPLACEMENT_CANDIDATES:
+                candidate = normalized.replace(ch, replacement)
+                if _is_dictionary_valid(normalize_word(candidate), dict_set, stemmer):
+                    return candidate
+    return ""
+
+
+def apply_encoding_fixes(
+    pages: list, fixes: dict, filename: str, dict_set: Optional[set] = None, stemmer=None
+) -> list:
+    """
+    Perbaiki kata-kata halaman native yang encoding-nya rusak (mutasi in-place;
+    teks asli disimpan di "raw_text"): pakai `fixes` hasil learn_encoding_fixes(),
+    lalu - kalau dict_set/stemmer diberikan - perbaikan per kata lewat
+    _direct_encoding_repair(). Return satu TypoCandidate ENCODING_ARTIFACT per
+    kata yang terdampak, supaya setiap lokasi terlihat di PDF (uu4-1955.pdf:
+    "tuntutanÄtuntutan", "buktiÄbukti", "BadanÄbadan", ...), bukan hanya
+    kemunculan pertama.
+    """
+    hits = []
     for page_number, words, source in pages:
         if source != "native":
             continue
-        for item in words:
+        for index, item in enumerate(words):
             fixed = item["text"]
             for ch, replacement in fixes.items():
-                if ch in fixed.lower():
-                    fixed = fixed.replace(ch, replacement).replace(ch.upper(), replacement)
-                    occurrences[ch].append((page_number, item))
+                fixed = fixed.replace(ch, replacement).replace(ch.upper(), replacement)
+            if fixed == item["text"] and dict_set is not None:
+                fixed = _direct_encoding_repair(item["text"], dict_set, stemmer) or fixed
             if fixed != item["text"]:
                 item["raw_text"] = item["text"]
                 item["text"] = fixed
+                hits.append((page_number, words, index, item))
 
     findings = []
-    for ch, hits in occurrences.items():
-        page_number, first = hits[0]
-        examples = list(dict.fromkeys(item["raw_text"] for _, item in hits))[:3]
+    for page_number, words, index, item in hits:
+        broken = "".join(sorted({ch for ch in item["raw_text"] if ord(ch) > 127 and ch not in item["text"]}))
         findings.append(
             TypoCandidate(
                 file=filename,
                 page=page_number,
-                original_word=ch.upper() if ch.upper() != ch else ch,
-                suggestion=fixes[ch],
+                original_word=item["raw_text"],
+                suggestion=item["text"],
                 similarity=100.0,
-                bbox=first["bbox"],
-                block=first["block"],
-                line=first["line"],
-                word=first["word"],
+                bbox=item["bbox"],
+                block=item["block"],
+                line=item["line"],
+                word=item["word"],
                 status="INFO",
                 category="ENCODING_ARTIFACT",
-                context=f"{len(hits)} kata, mis. " + ", ".join(examples),
-                detail=f"karakter '{ch}' di text layer diperlakukan sebagai '{fixes[ch]}' di seluruh dokumen",
+                context=_context_text(words, index),
+                detail=f"karakter '{broken}' pada text layer rusak (encoding font); "
+                f"{len(hits)} kata terdampak di dokumen ini",
             )
         )
     return findings
@@ -537,10 +565,12 @@ def _is_split_candidate(w1: dict, w2: dict, dict_set: set, stemmer) -> bool:
     return bool(norm_w1) and not _is_dictionary_valid(norm_w1, dict_set, stemmer)
 
 
-def _hyphen_join_text(w1: dict, w2: dict, dict_set: set, stemmer) -> str:
+def _hyphen_join_text(w1: dict, w2: dict, dict_set: set, stemmer) -> tuple:
     """
-    Gabungan w1+w2 kalau w1 diakhiri tanda hubung dan hasilnya valid, atau ""
-    kalau tidak. Menangani dua pola nyata:
+    (gabungan, jenis) kalau w1 diakhiri tanda hubung dan hasilnya valid, atau
+    ("", "") kalau tidak. Jenis: "reduplication" / "compound" (tanda hubung
+    memang bagian kata) atau "hyphenation" (pemenggalan suku kata - tanda
+    hubungnya harus hilang). Menangani dua pola nyata:
     - kata ulang terpotong: "masing-" + "masing" -> "masing-masing" (ganti baris
       di UU 10/2010, atau satu baris "masing- masing" di UU 18/1946);
     - pemenggalan suku kata: "pemerin-" + "tahan" -> "pemerintahan".
@@ -554,23 +584,27 @@ def _hyphen_join_text(w1: dict, w2: dict, dict_set: set, stemmer) -> str:
     alih-alih "pemerintahan".
     """
     if w1["block"] != w2["block"] or w2["line"] not in (w1["line"], w1["line"] + 1):
-        return ""
+        return "", ""
+    # Potongan kedua harus diawali huruf: "Undang-" + "…" (templat "Undang-Undang
+    # Nomor …") sempat dianggap pemenggalan karena elipsis terbuang saat normalisasi.
+    if not w2["text"][:1].isalpha():
+        return "", ""
     head = _TRAILING_DASH_PATTERN.sub("", w1["text"])
     if head == w1["text"]:
-        return ""
+        return "", ""
     stem_part = _trailing_alpha(head)
     if not stem_part:
-        return ""
+        return "", ""
     left, right = normalize_word(stem_part), normalize_word(w2["text"])
     hyphenated = f"{left}-{right}"
     is_reduplication = hyphenated in dict_set or bool(set(stemmer.stems(left)) & set(stemmer.stems(right)))
     if is_reduplication and _is_dictionary_valid(hyphenated, dict_set, stemmer):
-        return f"{head}-{w2['text']}"
+        return f"{head}-{w2['text']}", "reduplication"
     if _is_dictionary_valid(normalize_word(stem_part + w2["text"]), dict_set, stemmer):
-        return head + w2["text"]
+        return head + w2["text"], "hyphenation"
     if _is_dictionary_valid(hyphenated, dict_set, stemmer):
-        return f"{head}-{w2['text']}"
-    return ""
+        return f"{head}-{w2['text']}", "compound"
+    return "", ""
 
 
 def _build_merged_entry(w1: dict, w2: dict, text: Optional[str] = None) -> dict:
@@ -579,6 +613,7 @@ def _build_merged_entry(w1: dict, w2: dict, text: Optional[str] = None) -> dict:
     merged = {
         "text": text if text is not None else w1["text"] + w2["text"],
         "bbox": (union.x0, union.y0, union.x1, union.y1),
+        "parts": (w1["bbox"], w2["bbox"]),
         "block": w1["block"],
         "line": w1["line"],
         "word": w1["word"],
@@ -611,9 +646,9 @@ def rejoin_split_words(
     i = 0
     n = len(words)
     while i < n:
-        merged_text = ""
+        merged_text, join_kind = "", ""
         if i + 1 < n:
-            merged_text = _hyphen_join_text(words[i], words[i + 1], dict_set, stemmer)
+            merged_text, join_kind = _hyphen_join_text(words[i], words[i + 1], dict_set, stemmer)
         if not merged_text and i + 1 < n and _is_split_candidate(words[i], words[i + 1], dict_set, stemmer):
             # Cek validitas pakai runtun huruf di ujung words[i] saja (bukan
             # keseluruhan teksnya), karena PyMuPDF kadang menggabungkan klaster
@@ -630,7 +665,13 @@ def rejoin_split_words(
                     f"[MERGE] {filename} hal.{page_number}: "
                     f"'{words[i]['text']}'+'{words[i + 1]['text']}' -> '{merged_text}'"
                 )
-            result.append(_build_merged_entry(words[i], words[i + 1], merged_text))
+            merged = _build_merged_entry(words[i], words[i + 1], merged_text)
+            if join_kind == "hyphenation":
+                # Kata valid, tapi tanda hubung pemenggalannya ikut terbawa saat PDF
+                # dikonversi ke teks ("sebagai-" + "mana" -> "sebagai-mana"), jadi
+                # tetap ditandai REVIEW di process_page.
+                merged["hyphenation"] = _TRAILING_DASH_PATTERN.sub("-", words[i]["text"]) + words[i + 1]["text"]
+            result.append(merged)
             i += 2
             continue
         result.append(words[i])
@@ -847,9 +888,10 @@ def _has_foreign_context(
     Detect a local foreign/technical context without requiring a model: a
     neighbour is a listed foreign/technical term, an English function word
     ("of", "the"), or - when dict_set/stemmer are given - a non-dictionary word
-    with English morphology ("development"). The morphology check deliberately
-    skips valid Indonesian words: "tanggal" (-al) and "garing" (-ing) once made
-    the real typo "Paril" (April) look like part of an English phrase.
+    that has English morphology ("development") or is printed in italics
+    ("Crude" in "[Indonesian Crude Price"). Both checks deliberately skip valid
+    Indonesian words: "tanggal" (-al) and "garing" (-ing) once made the real
+    typo "Paril" (April) look like part of an English phrase.
     """
     start = max(0, index - CONTEXT_WINDOW)
     end = min(len(words), index + CONTEXT_WINDOW + 1)
@@ -860,9 +902,13 @@ def _has_foreign_context(
         neighbour = normalize_word(item["text"])
         if neighbour in foreign_terms:
             return True
+        # Minimal 4 huruf dan bukan angka Romawi: penanda butir miring "(iii)" di
+        # sebelah typo asli "tekonologi" sempat membuatnya dianggap frasa asing.
         if (
             dict_set is not None
-            and _looks_like_foreign_word(neighbour)
+            and (item.get("italic") or _looks_like_foreign_word(neighbour))
+            and len(neighbour) >= 4
+            and not _ROMAN_NUMERAL_PATTERN.fullmatch(neighbour)
             and not _is_dictionary_valid(neighbour, dict_set, stemmer)
         ):
             return True
@@ -1028,7 +1074,32 @@ def classify_word(
         return None
 
     suggestion, similarity, _ = matches[0]
+    if similarity < REVIEW_THRESHOLD:
+        return None  # IGNORE
     alternatives = [match[0] for match in matches[1:] if match[1] >= REVIEW_THRESHOLD]
+
+    # Istilah asing yang kebetulan mirip kata Indonesia ("[Indonesian Crude Price"
+    # -> "indonesia" 94.7, "Crude" -> "cude"): ditulis miring (PUEBI) atau berada
+    # di frasa asing. Berlaku untuk HIGH maupun REVIEW, dilaporkan FOREIGN_TERM.
+    item = words[word_index] if words is not None else {}
+    foreign_reason = ""
+    if item.get("italic"):
+        foreign_reason = "ditulis miring"
+    elif (
+        words is not None
+        and not _is_hyphen_fragment(raw_word)
+        and _has_foreign_context(words, word_index, categories, dict_set, stemmer)
+    ):
+        foreign_reason = "berada di frasa bahasa asing"
+    if foreign_reason:
+        return {
+            "suggestion": "",
+            "similarity": 100.0,
+            "status": "INFO",
+            "category": "FOREIGN_TERM",
+            "detail": f"{foreign_reason}; mirip kata '{suggestion}'",
+        }
+
     if similarity >= HIGH_THRESHOLD:
         return {
             "suggestion": suggestion,
@@ -1037,14 +1108,9 @@ def classify_word(
             "category": "TYPO",
             "alternatives": "|".join(alternatives),
         }
-    if similarity < REVIEW_THRESHOLD:
-        return None  # IGNORE
 
     # --- REVIEW: saring sinyal non-typo (dikalibrasi pada 184 kandidat REVIEW dari 35 PDF UU) ---
-    item = words[word_index] if words is not None else {}
-    if item.get("italic") or _is_acronym(raw_word):
-        return None
-    if words is not None and _has_foreign_context(words, word_index, categories, dict_set, stemmer):
+    if _is_acronym(raw_word):
         return None
     result = {
         "suggestion": suggestion,
@@ -1086,6 +1152,29 @@ def process_page(
     """
     candidates = []
     for index, item in enumerate(words):
+        if item.get("hyphenation"):
+            suggestion = normalize_word(item["text"])
+            candidates.append(
+                TypoCandidate(
+                    file=filename,
+                    page=page_number,
+                    original_word=item["hyphenation"],
+                    suggestion=suggestion,
+                    similarity=fuzz.ratio(normalize_word(item["hyphenation"]), suggestion),
+                    bbox=item["parts"][0],
+                    block=item["block"],
+                    line=item["line"],
+                    word=item["word"],
+                    status="REVIEW",
+                    source=source,
+                    category="TYPO",
+                    context=_context_text(words, index),
+                    detail="kata terpenggal tanda hubung; hasil konversi teks jadi "
+                    f"'{item['hyphenation']}'",
+                    bboxes=tuple(item["parts"]),
+                )
+            )
+            continue
         result = classify_word(
             item["text"],
             dict_set,
@@ -1116,6 +1205,7 @@ def process_page(
                 ocr_confidence=item.get("ocr_confidence"),
                 alternatives=result.get("alternatives", ""),
                 detail=result.get("detail", ""),
+                bboxes=tuple(item.get("parts", ())),
             )
         )
     return candidates
@@ -1241,9 +1331,7 @@ def _truncate(text: str, limit: int = MARGIN_NOTE_MAX_CHARS) -> str:
 def _note_lines(candidate: TypoCandidate) -> tuple:
     """(judul, isi) label: kategori/status, lalu kata asli -> saran."""
     header = candidate.category if candidate.status == "INFO" else f"{candidate.category} {candidate.status}"
-    if candidate.category == "ENCODING_ARTIFACT":
-        body = f"'{candidate.original_word}' dibaca '{candidate.suggestion}', {candidate.context.split(',')[0]}"
-    elif candidate.suggestion:
+    if candidate.suggestion:
         body = f"{candidate.original_word} -> {candidate.suggestion}"
     else:
         body = candidate.original_word
@@ -1262,8 +1350,6 @@ def _popup_text(candidate: TypoCandidate) -> str:
         lines.append(f"confidence OCR: {candidate.ocr_confidence:.0f}")
     if candidate.detail:
         lines.append(candidate.detail)
-    if candidate.category == "ENCODING_ARTIFACT":
-        lines.append(candidate.context)
     return "\n".join(lines)
 
 
@@ -1273,8 +1359,8 @@ def highlight_candidates(doc: fitz.Document, candidates: list, show_ocr_noise: b
         if not _is_highlighted(candidate, show_ocr_noise):
             continue
         page = doc[candidate.page - 1]
-        rect = fitz.Rect(*candidate.bbox)
-        annot = page.add_highlight_annot(rect)
+        rects = [fitz.Rect(*bbox) for bbox in candidate.bboxes] or [fitz.Rect(*candidate.bbox)]
+        annot = page.add_highlight_annot(rects)
         annot.set_colors(stroke=_highlight_color(candidate))
         annot.set_info(content=_popup_text(candidate))
         annot.update()
@@ -1349,16 +1435,19 @@ def add_margin_notes(
         if cropbox != mediabox:
             page.set_cropbox(fitz.Rect(cropbox.x0, cropbox.y0, cropbox.x1 + MARGIN_NOTE_WIDTH, cropbox.y1))
 
-        items.sort(key=lambda c: (c.bbox[1], c.bbox[0]))
-        desired = [(c.bbox[1] + c.bbox[3]) / 2 - note_height / 2 for c in items]
+        # Kata gabungan lintas baris berlabel di potongan pertamanya.
+        anchors = {id(c): c.bboxes[0] if c.bboxes else c.bbox for c in items}
+        items.sort(key=lambda c: (anchors[id(c)][1], anchors[id(c)][0]))
+        desired = [(anchors[id(c)][1] + anchors[id(c)][3]) / 2 - note_height / 2 for c in items]
         tops = _stack_note_tops(desired, note_height, page.rect.height)
         words = page_words.get(page_number, [])
         x0 = content_width + MARGIN_NOTE_GUTTER
         x1 = content_width + MARGIN_NOTE_WIDTH - 4
         for candidate, top in zip(items, tops):
             rect = fitz.Rect(x0, top, x1, top + note_height)
-            mark_y = (candidate.bbox[1] + candidate.bbox[3]) / 2
-            row_end = min(_row_right_edge(candidate.bbox, words) + 2, content_width)
+            anchor = anchors[id(candidate)]
+            mark_y = (anchor[1] + anchor[3]) / 2
+            row_end = min(_row_right_edge(anchor, words) + 2, content_width)
             header, body = _note_lines(candidate)
             annot = page.add_freetext_annot(
                 rect,
@@ -1385,6 +1474,7 @@ def export_csv(candidates: list, output_path: Path) -> None:
     rows = []
     for c in candidates:
         d = asdict(c)
+        d.pop("bboxes")
         x0, y0, x1, y1 = d.pop("bbox")
         d["x0"], d["y0"], d["x1"], d["y1"] = x0, y0, x1, y1
         d["original"] = d.pop("original_word")
@@ -1520,7 +1610,7 @@ def process_pdf(
         pages.append((page_number, words, source))
 
     encoding_fixes = learn_encoding_fixes(pages, dict_set, stemmer)
-    all_candidates = apply_encoding_fixes(pages, encoding_fixes, pdf_path.name)
+    all_candidates = apply_encoding_fixes(pages, encoding_fixes, pdf_path.name, dict_set, stemmer)
     if verbose and encoding_fixes:
         print(f"[ENCODING] {pdf_path.name}: " + ", ".join(f"'{ch}' -> '{r}'" for ch, r in encoding_fixes.items()))
 

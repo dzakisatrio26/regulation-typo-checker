@@ -50,3 +50,32 @@ mengingat
 memutuskan
 menetapkan
 undangkan
+# --- Istilah hukum serapan yang sah tetapi tidak ada di wordlist KBBI ---
+# Diuji pada ~300 istilah per bidang (2026-10-28); hanya yang sebelumnya ditandai
+# typo yang dicantumkan. Ejaan tidak baku dari kata KBBI (mis. "jurisprudensi")
+# sengaja TIDAK dimasukkan supaya tetap ditandai.
+# notariat
+minuta
+olografis
+# pertanahan
+sertipikasi
+ajudikasi
+# hukum acara
+konservatoir
+provisionil
+pledoi
+# kepailitan / perdata
+preferen
+subrogasi
+boedel
+# keuangan / perbankan syariah
+mudharabah
+istishna
+sistemik
+solvensi
+# kontrak
+klausula
+# ketatanegaraan / perancangan peraturan
+konsideran
+darussalam
+bhinneka

@@ -85,11 +85,21 @@ class TypoDetectorTest(unittest.TestCase):
         fixes = td.learn_encoding_fixes(pages, self.dict_set, self.stemmer)
         self.assertEqual(fixes, {"ä": "-"})
         findings = td.apply_encoding_fixes(pages, fixes, "uu4-1955.pdf")
-        self.assertEqual(len(findings), 1)
-        self.assertEqual(findings[0].category, "ENCODING_ARTIFACT")
+        # Setiap kata yang terdampak ditandai, bukan hanya kemunculan pertama.
+        self.assertEqual([f.original_word for f in findings], tokens)
+        self.assertEqual({f.category for f in findings}, {"ENCODING_ARTIFACT"})
+        self.assertEqual(findings[2].suggestion, "tiap-tiap")
         for item in pages[0][1]:
             self.assertIsNone(self.classify(item["text"]), item["text"])
             self.assertIn("raw_text", item)
+
+    def test_encoding_rusak_per_kata_tanpa_statistik_dokumen(self):  # kemunculan < ENCODING_MIN_TOKENS
+        pages = [(1, [_word("buktiÄbukti"), _word("café", word=1)], "native")]
+        fixes = td.learn_encoding_fixes(pages, self.dict_set, self.stemmer)
+        self.assertEqual(fixes, {})
+        findings = td.apply_encoding_fixes(pages, fixes, "x.pdf", self.dict_set, self.stemmer)
+        self.assertEqual([(f.original_word, f.suggestion) for f in findings], [("buktiÄbukti", "bukti-bukti")])
+        self.assertEqual(pages[0][1][1]["text"], "café")
 
     def test_huruf_non_ascii_sah_tidak_dianggap_encoding(self):
         pages = [(1, [_word(t) for t in ("café", "cafés", "résumé")], "native")]
@@ -187,17 +197,60 @@ class TypoDetectorTest(unittest.TestCase):
             self.assertEqual((result["category"], result["status"], result["suggestion"]),
                              ("TYPO", "REVIEW", expected), word)
 
-    def test_review_istilah_inggris_diabaikan(self):  # UU 10/1994 "pooling of interest", "(build, operate"
+    def test_review_istilah_inggris_jadi_foreign(self):  # UU 10/1994 "pooling of interest"
         categories = self._document_categories("interes", "pooling", "of")
         words = [_word(t, word=i) for i, t in enumerate(("pooling", "of", 'interest").', "dalam"))]
-        self.assertIsNone(td.classify_word('interest").', self.dict_set, self.dict_list, self.stemmer,
-                                           categories, words, 2))
+        result = td.classify_word('interest").', self.dict_set, self.dict_list, self.stemmer, categories, words, 2)
+        self.assertEqual((result["category"], result["status"]), ("FOREIGN_TERM", "INFO"))
 
-    def test_review_italic_diabaikan(self):  # UU 10/2010 "Crude Price"
+    def test_review_italic_jadi_foreign(self):  # UU 10/2010 "Crude Price"
         categories = self._document_categories("cude")
         words = [_word("Indonesian"), _word("Crude", word=1, italic=True), _word("Price", word=2)]
-        self.assertIsNone(td.classify_word("Crude", self.dict_set, self.dict_list, self.stemmer,
-                                           categories, words, 1))
+        result = td.classify_word("Crude", self.dict_set, self.dict_list, self.stemmer, categories, words, 1)
+        self.assertEqual(result["category"], "FOREIGN_TERM")
+
+    def test_high_kata_asing_mirip_indonesia_jadi_foreign(self):  # UU 10/2010 "[Indonesian Crude Price"
+        words = [_word(t, word=i) for i, t in enumerate(("dalam", "[Indonesian", "Crude", "Price"))]
+        words[2]["italic"] = words[3]["italic"] = True
+        result = td.classify_word("[Indonesian", self.dict_set, self.dict_list, self.stemmer,
+                                  self._document_categories("indonesia"), words, 1)
+        self.assertEqual((result["category"], result["status"]), ("FOREIGN_TERM", "INFO"))
+        # tanpa konteks asing, typo HIGH tetap HIGH
+        self.assertEqual(self.classify("Indonsia")["status"], "HIGH")
+
+    def test_penanda_butir_miring_bukan_konteks_asing(self):  # uu45-2007 "tekonologi informasi; (iii)"
+        words = [_word(t, word=i) for i, t in enumerate(("pemungutan", "berbasis", "tekonologi", "informasi;", "(iii)"))]
+        words[4]["italic"] = True
+        result = td.classify_word("tekonologi", self.dict_set, self.dict_list, self.stemmer,
+                                  self._document_categories("teknologi"), words, 2)
+        self.assertEqual((result["category"], result["status"], result["suggestion"]), ("TYPO", "HIGH", "teknologi"))
+
+    def test_pemenggalan_kata_ditandai_review(self):  # "sebagai-" / "mana" -> konversi jadi "sebagai-mana"
+        words = td.rejoin_split_words(
+            [_word("sebagai-", line=1), _word("mana", line=2, bbox=(0, 20, 10, 30))], self.dict_set, self.stemmer
+        )
+        self.assertEqual(words[0]["hyphenation"], "sebagai-mana")
+        candidates = td.process_page(None, 1, "x.pdf", self.dict_set, self.dict_list, self.stemmer, words,
+                                     self.categories)
+        self.assertEqual(len(candidates), 1)
+        candidate = candidates[0]
+        self.assertEqual((candidate.original_word, candidate.suggestion, candidate.status, candidate.category),
+                         ("sebagai-mana", "sebagaimana", "REVIEW", "TYPO"))
+        self.assertEqual(len(candidate.bboxes), 2)  # highlight per potongan baris
+
+    def test_tanda_hubung_diikuti_elipsis_bukan_pemenggalan(self):  # UU 13/2001 "Undang-" + "…"
+        words = td.rejoin_split_words([_word("Undang-"), _word("…", word=1)], self.dict_set, self.stemmer)
+        self.assertEqual([w["text"] for w in words], ["Undang-", "…"])
+
+    def test_kata_ulang_terpotong_tidak_ditandai(self):  # "masing-" / "masing" tetap benar setelah konversi
+        words = td.rejoin_split_words(
+            [_word("masing-", line=1), _word("masing", line=2)], self.dict_set, self.stemmer
+        )
+        self.assertNotIn("hyphenation", words[0])
+        self.assertEqual(
+            td.process_page(None, 1, "x.pdf", self.dict_set, self.dict_list, self.stemmer, words, self.categories),
+            [],
+        )
 
     def test_review_konteks_kata_indonesia_bukan_inggris(self):  # "tanggal 1 Paril" pernah dianggap frasa Inggris
         words = [_word(t, word=i) for i, t in enumerate(("tanggal", "1", "Paril", "1999"))]
@@ -277,6 +330,14 @@ class TypoDetectorTest(unittest.TestCase):
             result = self.classify(word)
             self.assertIsNotNone(result, word)
             self.assertEqual(result["category"], "TYPO", word)
+
+    def test_istilah_hukum_tidak_ditandai_typo(self):  # laporan pengguna: "minuta" ditandai TYPO REVIEW
+        for term in ("minuta", "minuta-minuta", "subrogasi", "ajudikasi", "konsideran", "Darussalam", "pledoi"):
+            self.assertIsNone(self.classify(term), term)
+        for term in ("petita", "specialis", "waarmerking"):
+            self.assertEqual(self.classify(term)["category"], "FOREIGN_TERM", term)
+        # ejaan tidak baku dari kata KBBI tetap ditandai
+        self.assertIsNotNone(self.classify("jurisprudensi"))
 
     def test_tahun_dokumen(self):
         cases = {

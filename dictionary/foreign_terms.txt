@@ -17,3 +17,29 @@ update
 upload
 download
 backup
+# --- Istilah hukum Latin / Belanda / Inggris (tampil sebagai FOREIGN_TERM) ---
+# Latin
+petita
+specialis
+generalis
+priori
+poena
+legis
+stare
+curiae
+majeure
+ultra
+conservatoir
+# Belanda (hukum acara, notariat, pertanahan, pajak)
+waarmerking
+warmerking
+verponding
+aanmaning
+gijzeling
+executorial
+notarial
+# Inggris
+addendum
+absentee
+letter
+presumption

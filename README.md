@@ -160,9 +160,15 @@ Alternatif lewat GitHub: push repo (pastikan `.venv/`, `input/`, `output/` tidak
   (`list_1.0.0.txt`, hasil reverse-engineering database aplikasi KBBI resmi), diunduh 2026-10-08.
   Dibersihkan: hanya entri satu-token alfabetik (termasuk kata ulang berhubung tanda
   minus, mis. `kupu-kupu`), lowercase, dedup → 74.536 kata.
-- `legal_terms.txt` adalah seed list ~50 istilah hukum/pemerintahan yang dikurasi manual
-  (UU, PP, Perpres, kementerian, lembaga negara, struktur pasal, dst) untuk mengurangi
-  false positive pada dokumen regulasi. Perlu diperluas di V2.
+- `legal_terms.txt` berisi istilah hukum/pemerintahan yang diterima tanpa tanda: seed list
+  ~50 singkatan dan struktur peraturan, ditambah istilah hukum serapan yang sah tetapi tidak
+  ada di wordlist KBBI (`minuta`, `ajudikasi`, `subrogasi`, `konsideran`, `pledoi`, …). Istilah
+  Latin/Belanda/Inggris (`petita`, `specialis`, `waarmerking`, `addendum`, …) ada di
+  `foreign_terms.txt` dan tampil sebagai `FOREIGN_TERM`. Kurasi ini berasal dari pengujian
+  ~300 istilah per bidang (notariat, pertanahan, hukum acara, pidana, kepailitan, pajak,
+  keuangan, pengadaan, ketatanegaraan, Latin) dan penambangan 150 PDF UU acak. Ejaan tidak
+  baku dari kata KBBI (mis. `jurisprudensi`) sengaja tidak dimasukkan. Untuk menambah istilah,
+  cukup tulis satu per baris (baris `#` = komentar).
 - Karena KBBI hanya berisi kata dasar, kata berimbuhan (`di-`, `me-`, `ber-`, `ke-...-an`,
   dst) dicek lewat stemmer **Sastrawi** terhadap dictionary sebelum masuk fuzzy matching,
   supaya kata seperti `dipasang`/`diberikan` tidak salah terflag sebagai typo. Dipakai dua
@@ -329,21 +335,30 @@ dari capture di `img_sample_test/`.
 | `masing-` + `masing` (biru) | merge gagal karena token diakhiri `-`; potongan `masing` kena heuristik akhiran `-ing` | `rejoin_split_words` menangani tanda hubung di ujung token (ganti baris maupun baris yang sama); heuristik istilah asing tidak berlaku untuk potongan bertanda hubung |
 | `masing--masing`, `Undang–Undang` | varian tanda hubung | en/em dash, minus, soft hyphen, dan `--` diseragamkan jadi `-` |
 | `Indoneisa` (kuning, padahal typo asli) | `fuzz.ratio` menghitung transposisi sebagai 2 operasi | transposisi huruf bersebelahan yang menghasilkan tepat satu entri dictionary → `HIGH` (kata ≥7 huruf) |
-| `UndangÄundang` (16 baris kuning) | text layer memetakan glyph tanda hubung ke `Ä` | `learn_encoding_fixes`: karakter non-ASCII di tengah kata yang jika diganti `-` membuat mayoritas token valid → diperbaiki di seluruh dokumen, dilaporkan **sekali** sebagai `ENCODING_ARTIFACT` |
+| `UndangÄundang` (16 baris kuning) | text layer memetakan glyph tanda hubung ke `Ä` | `learn_encoding_fixes`: karakter non-ASCII di tengah kata yang jika diganti `-` membuat mayoritas token valid → diperbaiki di seluruh dokumen. Ditambah `_direct_encoding_repair` per kata untuk dokumen yang kemunculannya sedikit. **Setiap** kata yang terdampak ditandai `ENCODING_ARTIFACT` (uu4-1955: 66 kata, termasuk `tuntutanÄtuntutan`, `buktiÄbukti`, `BadanÄbadan`) |
 | `LATARBELAKANG`, `FPemindahan`, `stretegis` (ungu/abu) | salah baca OCR | lihat "OCR" di bawah |
 | `perobahan` → `perobatan` | saran fuzzy salah untuk ejaan lama | entri `robah`/`perobahan`/`merobah`/`dirobah` di `historical_replacements.txt` |
 
 Tambahan lain:
 
+- **Istilah asing yang mirip kata Indonesia.** Kandidat fuzzy, baik HIGH maupun REVIEW, dilaporkan
+  sebagai `FOREIGN_TERM` jika katanya ditulis miring, atau berada di frasa asing. Frasa asing
+  dikenali dari tetangga yang berupa kata fungsi Inggris, istilah di daftar asing/teknis, atau
+  kata non-KBBI yang miring atau bermorfologi Inggris. Contoh: `[Indonesian Crude Price` →
+  `Indonesian` dan `Crude` biru, bukan merah `indonesia`/`cude`.
+- **Pemenggalan kata di akhir baris.** `sebagai-` + `mana` (atau `sebagai- mana` dalam satu baris)
+  tetap ditandai **TYPO REVIEW** dengan saran `sebagaimana`, karena saat PDF dikonversi ke teks
+  hasilnya menjadi `sebagai-mana`. Kata ulang (`masing-` + `masing`) dan kata majemuk bertanda
+  hubung tidak ditandai, karena tanda hubungnya memang bagian dari kata. Highlight dibuat per
+  potongan baris.
 - **Penyaringan TYPO REVIEW.** Aturan ini dikalibrasi pada 184 kandidat REVIEW dari 35 PDF UU
   (`input/` + `dictionary/corpus_sample.txt`). Sebelumnya kandidat itu didominasi istilah
   asing (`small`, `interest`, `Crude`), nama diri (`Kartanegara`, `Mantikei`, `HABIBIE`), dan
   akronim (`PIPPA`). Kandidat REVIEW kini:
-  1. diabaikan jika kata ditulis **miring** (PUEBI: istilah asing dicetak miring; tidak ada typo
-     asli yang italic di data evaluasi);
-  2. diabaikan jika berada dalam **konteks bahasa Inggris**, yaitu tetangganya kata fungsi
-     Inggris (`of`, `the`, `for`, …), istilah di daftar asing/teknis, atau kata non-KBBI
-     bermorfologi Inggris. Kata Indonesia yang sah seperti `tanggal` tidak dihitung;
+  1. menjadi `FOREIGN_TERM` jika kata ditulis **miring** (PUEBI: istilah asing dicetak miring;
+     tidak ada typo asli yang italic di data evaluasi);
+  2. menjadi `FOREIGN_TERM` jika berada dalam **konteks bahasa asing** (lihat poin sebelumnya).
+     Kata Indonesia yang sah seperti `tanggal` tidak dihitung sebagai penanda;
   3. diabaikan jika berupa **akronim** (huruf kapital semua, ≤6 huruf);
   4. harus **didukung kosakata dokumen**: saran fuzzy, atau kata dictionary yang mirip ≥88,
      harus muncul di dokumen yang sama. Kata dokumen itu sekaligus dipakai sebagai saran
