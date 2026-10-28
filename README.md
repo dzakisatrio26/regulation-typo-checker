@@ -1,9 +1,9 @@
-# Typo Detector V1
+# Typo Detector V2
 
 Prototype deteksi typo "obvious" (mis. `Indonsia` → `Indonesia`) pada dokumen PDF
 berbahasa Indonesia — baik yang sudah punya text layer maupun hasil scan/image (lewat
 OCR fallback). Lihat [`typo_detector_v0.md`](typo_detector_v0.md) untuk spesifikasi
-dasar V0.
+dasar V0, dan [Perubahan V2](#perubahan-v2) untuk apa yang berubah dari V1.
 
 Tidak menggunakan LLM/embedding — hanya exact dictionary matching + fuzzy matching
 (RapidFuzz) + stemming ringan (Sastrawi) untuk kata berimbuhan + OCR (Tesseract) sebagai
@@ -27,8 +27,16 @@ typo_detector/
 │   ├── historical_terms.txt # ejaan historis untuk review manual
 │   ├── historical_replacements.txt # saran ejaan modern (old<TAB>modern)
 │   ├── technical_terms.txt  # istilah teknis/domain yang diterima
-│   ├── corpus_sample.txt    # daftar PDF sampel untuk leksikon korpus
-│   └── corpus_terms.txt     # hasil --build-corpus-lexicon (saat ini 0 term)
+│   ├── corpus_sample.txt    # daftar PDF sampel untuk --build-corpus-lexicon (V1)
+│   ├── corpus_lexicon.csv   # statistik token korpus (build_corpus_lexicon.py)
+│   ├── corpus_bigrams.csv   # frekuensi "di X"/"ke X" di korpus (build_corpus_lexicon.py)
+│   ├── corpus_terms.txt     # kosakata korpus yang dianggap valid (build_corpus_lexicon.py)
+│   ├── english_words.txt    # wordlist Inggris SCOWL (build_english_words.py)
+│   ├── wilayah.txt          # token nama wilayah administratif (build_wilayah.py)
+│   └── LICENSE-SCOWL.txt, LICENSE-WILAYAH.txt
+├── eval/                   # sampel evaluasi tetap, scanner korpus, pembanding run, gold set
+├── build_corpus_lexicon.py, build_english_words.py, build_wilayah.py
+├── tmp/                    # file sementara (scan, unduhan); tidak dikomit
 ├── img_sample_test/        # capture false detection (sumber regression test)
 ├── tests/                  # regression test (unittest)
 ├── api/check.py            # endpoint web (Vercel Python Function) + server uji lokal
@@ -90,6 +98,7 @@ Opsi lain:
 --ocr-uncertain-threshold N  default: 75 (confidence OCR di bawah nilai ini -> OCR_UNCERTAIN)
 --native-text-threshold N     default: 20   (panjang native text minimal sebelum fallback OCR)
 --no-ocr                      matikan OCR fallback sama sekali
+--keep-ocr-layer              jangan OCR ulang halaman scan yang sudah punya text layer OCR (lebih cepat)
 --frequency-threshold N       default: 2    (kata HIGH berulang identik >=N kali/dokumen -> REVIEW; 0 = matikan)
 --show-ocr-noise              highlight juga OCR_ARTIFACT/OCR_UNCERTAIN di PDF (default: hanya di CSV)
 --show-unverified             highlight juga kandidat UNVERIFIED (default: hanya di CSV)
@@ -152,7 +161,8 @@ Alternatif lewat GitHub: push repo (pastikan `.venv/`, `input/`, `output/` tidak
   (133 halaman) selesai dalam ±4 detik, ditambah cold start beberapa detik untuk memuat
   dictionary. Naikkan nilainya jika paket Vercel Anda mengizinkan.
 - **Ukuran bundle.** Dependency sekitar 200 MB (pandas + numpy ±120 MB), mendekati batas bundle
-  function Python. Jika build gagal karena ukuran, ganti pemakaian pandas dengan modul `csv`
+  function Python. Data V2 di `dictionary/` menambah ±1,7 MB, dan cold start memuat dictionary
+  ±1 detik. Jika build gagal karena ukuran, ganti pemakaian pandas dengan modul `csv`
   bawaan Python.
 - **Akses.** Endpoint publik tanpa login. Untuk pemakaian internal, aktifkan *Deployment
   Protection* di Settings proyek Vercel.
@@ -193,6 +203,9 @@ Alternatif lewat GitHub: push repo (pastikan `.venv/`, `input/`, `output/` tidak
 - Token yang tidak dikenal juga diperiksa dengan heuristik morfologi/konteks lokal:
   imbuhan tetap divalidasi lewat stemming, istilah asing yang konsisten di sekitar token
   tidak dipaksa menjadi kandidat fuzzy, dan CSV menyimpan `category` serta `context`.
+- **V2:** `english_words.txt` (wordlist Inggris SCOWL), `wilayah.txt` (gazetteer wilayah
+  administratif), dan leksikon korpus (`corpus_*.csv`, `corpus_terms.txt`). Lihat
+  [Perubahan V2](#perubahan-v2) untuk sumber, lisensi, dan cara membangun ulang.
 - Untuk halaman image-based, kandidat yang berasal dari OCR tidak diklaim sebagai typo
   dokumen. Kandidat tersebut diberi kategori `OCR_ARTIFACT` atau `OCR_UNCERTAIN`,
   status `INFO`, dan confidence OCR disimpan di kolom `ocr_confidence`. Dengan demikian
@@ -210,6 +223,9 @@ Alternatif lewat GitHub: push repo (pastikan `.venv/`, `input/`, `output/` tidak
 - Cyan: `ENCODING_ARTIFACT` (satu highlight per dokumen, keterangan di popup)
 - Ungu: `OCR_REVIEW`
 - (tidak di-highlight): `UNVERIFIED`, kecuali dengan `--show-unverified`
+- (tidak di-highlight, V2): `PROPER_NAME` (nama tempat/orang), `FOREIGN_TERM` di dalam
+  kalimat berbahasa Inggris, dan `HISTORICAL_SPELLING` di dokumen berejaan lama. Semuanya
+  tetap tercatat di CSV.
 - Ungu muda: `OCR_ARTIFACT` (hanya dengan `--show-ocr-noise`)
 - Abu-abu: `OCR_UNCERTAIN` (hanya dengan `--show-ocr-noise`)
 
@@ -433,9 +449,11 @@ Tambahan lain:
   lama, istilah asing/teknis, dan token non-ASCII tidak dimasukkan. Term korpus dianggap valid
   tetapi tidak pernah dipakai sebagai saran.
 
-  Sampel saat ini: `dictionary/corpus_sample.txt`, berisi 30 PDF acak (seed 20261027) dari
-  `Peraturan_0911/UU` yang ber-text layer ketikan; PDF di `input/` tidak diikutkan. Hasilnya
+  Di V1, sampel `dictionary/corpus_sample.txt` (30 PDF acak, seed 20261027, dari
+  `Peraturan_0911/UU` yang ber-text layer ketikan; PDF di `input/` tidak diikutkan) menghasilkan
   **0 term**: seluruh 1.141 token yang muncul di ≥3 dokumen sudah dikenali valid oleh pipeline.
+  Di V2, `corpus_terms.txt` dibangun dari seluruh korpus oleh `build_corpus_lexicon.py` (lihat
+  [Perubahan V2](#perubahan-v2)); `--build-corpus-lexicon` tetap ada untuk sampel kecil.
   Kandidat REVIEW yang tersisa bersifat unik per dokumen, dan banyak di antaranya typo asli
   (`angaran`, `dimakud`, `deagan`). Pada sampel pertama, sebelum `ocr_layer` dideteksi, tiga
   term yang lolos (`tndonesia`, `fresiden`, `ihdonesia`) semuanya salah baca OCR. Karena itu
@@ -534,21 +552,217 @@ Batasan:
 - Kalau blok tanda tangan tidak ditemukan, LN hanya dicari di header halaman 1. Tidak
   ada zona lain yang aman dari sitasi LN di batang tubuh.
 - Halaman OCR dengan salah baca pada kata anchor (`Disahkan`, `NOMOR`, `pada tanggal`)
-  menyebabkan field terkait dilaporkan `MISSING`.
+  menyebabkan field terkait dilaporkan `MISSING`. Di V2, halaman `ocr_layer` di-OCR ulang
+  (lihat [Perubahan V2](#perubahan-v2)), sehingga kasus ini berkurang kalau Tesseract tersedia.
 
-## Batasan V1
+## Perubahan V2
 
-- Tidak ada pemahaman konteks kalimat/tata bahasa (mis. `di ubah`, `yang di maksud` tidak
-  terdeteksi) — **ditunda ke V2**, karena butuh pendekatan di luar pengecekan per-kata
-  independen (lihat section 22 spec).
-- Dokumen dengan ejaan lama (pra-EYD, mis. UU 1945 yang pakai `dj`, `tj`, `j` untuk `y`)
-  tetap menghasilkan banyak kandidat REVIEW — **ditunda ke V2**. Kalibrasi threshold V1
-  mengurangi jumlahnya sebagai efek samping (≈399→≈247 pada sample UU 1945) tapi tidak
-  menyelesaikan akar masalahnya (dictionary modern vs ejaan historis).
-- Dictionary KBBI bersifat umum; istilah hukum/nama orang/singkatan teknis yang tidak ada
-  di dictionary akan tetap muncul sebagai kandidat REVIEW (kuning) — perlu direview
-  manual, bukan otomatis dianggap typo.
-- OCR bergantung kualitas gambar/scan. Belum ada preprocessing gambar (binarisasi/deskew),
-  OCR ulang crop kata yang mencurigakan, maupun `--user-words` Tesseract.
-- Kosakata bahasa Inggris masih dideteksi lewat heuristik akhiran, belum lewat wordlist
-  bahasa Inggris.
+V2 menjawab lima batasan V1: konteks kalimat, ejaan lama, istilah/nama di luar KBBI, OCR,
+dan kosakata bahasa Inggris. Pendekatannya tetap tanpa LLM. Korpus `Peraturan_0911`
+(UU 1.638, PP 3.005, Perpres 1.403 PDF) dipakai sebagai acuan bahasa hukum, ditambah dua
+wordlist terbuka. Fokus V2 adalah UU, PP, dan Perpres. Permen belum menjadi sasaran.
+
+### Evaluasi
+
+Setiap perubahan diukur pada sampel tetap yang sama (`eval/sample_v2.txt`, 142 PDF: 1 UU
+per tahun 1945-2026, 30 PP, 30 Perpres, seed 20261028). Sampel ini dikecualikan dari
+pembangunan leksikon korpus (hold-out).
+
+```powershell
+.\.venv\Scripts\python eval\scan_typo.py --sample eval\sample_v2.txt --out tmp\runs\NAMA [--ocr]
+.\.venv\Scripts\python eval\compare_runs.py tmp\runs\SEBELUM tmp\runs\SESUDAH
+.\.venv\Scripts\python eval\evaluate.py --gold eval\gold.csv --run tmp\runs\NAMA
+```
+
+`scan_typo.py` menjalankan `analyze_pdf` (tanpa menulis PDF), lalu menulis `candidates.csv`
+dan `documents.csv`. `compare_runs.py` menampilkan jumlah per kategori/status dan token yang
+berpindah kategori. `eval/gold.csv` berisi 841 kandidat baseline V1 dari 30 dokumen dengan
+kolom `label` **yang masih kosong**. Setelah diisi (`typo`, `fp`, `ocr`), `evaluate.py`
+menghitung precision dan recall. Sampai label tersedia, angka di bawah berupa jumlah kandidat
+ditambah pemeriksaan manual atas token yang berpindah kategori.
+
+Hasil pada 142 PDF (tanpa OCR ulang):
+
+| | V1 | V2 |
+|---|---|---|
+| Total highlight | 1.854 | 926 |
+| `FOREIGN_TERM` di-highlight | 754 | 235 |
+| `HISTORICAL_SPELLING` di-highlight | 572 | 43 |
+| `TYPO` HIGH | 85 | 85 |
+| `TYPO` REVIEW | 200 | 155 |
+| `SPACING` | 40 | 203 |
+| `UNVERIFIED` (tidak di-highlight) | 875 | 386 |
+
+Highlight berkurang 50%, padahal deteksi justru bertambah: kesalahan spasi kontekstual dan
+typo yang di V1 tersembunyi sebagai `FOREIGN_TERM` atau `UNVERIFIED`.
+
+### 1. Leksikon korpus (`build_corpus_lexicon.py`)
+
+Script ini memindai halaman native seluruh PDF UU/PP/Perpres. Halaman OCR dan `ocr_layer`
+dilewati. Pemindaian dilakukan setelah perbaikan encoding dan penggabungan kata terpotong,
+lalu menulis:
+
+- `corpus_lexicon.csv`: token dengan doc_freq ≥3, beserta total frekuensi, rentang tahun,
+  jumlah tahun, dan kolom `valid` (dikenali dictionary + stemmer). Saat ini isinya 20.278
+  token dari 4.844 PDF native. Kata valid yang muncul di ≥100 dokumen menjadi **kata umum**
+  (`COMMON_WORD_MIN_DOCS`, 2.492 kata) yang dipakai aturan-aturan di bawah;
+- `corpus_bigrams.csv`: frekuensi dokumen pasangan `di X`/`ke X`;
+- `corpus_terms.txt` (297 term): token tak dikenal yang muncul di ≥3 dokumen dan ≥3 tahun
+  berbeda, misalnya `royong`, `habibie`, `satyalancana`, `bolaang`, `kartanegara`. Token
+  yang berjarak satu huruf (dua huruf untuk token ≥8 huruf) dari kata umum dibuang. Alasannya,
+  typo yang ter-copy-paste lintas dokumen selalu dekat dengan kata yang benar:
+  `pelaksanaanya` (18 dokumen), `negera`, `tangal`, `lndonesia`, `fresiden`, `intemasional`.
+
+```powershell
+.\.venv\Scripts\python build_corpus_lexicon.py --exclude eval\sample_v2.txt   # ±6 menit, 8 proses
+.\.venv\Scripts\python build_corpus_lexicon.py --reselect   # hitung ulang corpus_terms.txt tanpa memindai
+```
+
+### 2. Wordlist bahasa Inggris
+
+`english_words.txt` dibangun dari **SCOWL** (Spell Checker Oriented Word Lists, Kevin Atkinson,
+http://wordlist.aspell.net/), level ≤50, varian US dan GB: 63.417 kata. Lisensinya permisif:
+boleh dipakai, diubah, didistribusikan, dan dijual asalkan notice copyright disertakan
+(`LICENSE-SCOWL.txt`). SCOWL juga menjadi sumber kamus Hunspell en_US/en_GB. Level di atas 50
+memuat banyak kata langka yang bertabrakan dengan typo bahasa Indonesia.
+
+```powershell
+# unduh scowl-2020.12.07.tar.gz dari sourceforge.net/projects/wordlist, ekstrak ke tmp\downloads\scowl\x
+.\.venv\Scripts\python build_english_words.py tmp\downloads\scowl\x\scowl-2020.12.07
+```
+
+Wordlist ini **tidak** digabung ke dictionary. Fungsinya hanya mengenali `FOREIGN_TERM`:
+
+- Heuristik akhiran V1 (`-ing`, `-al`, dst.) kini hanya dipakai kalau wordlist tidak ada.
+  Heuristik itu menyembunyikan typo yang kebetulan berakhiran sama: `banyal` (banyak),
+  `tangal`, `lnternasional`, `peratural` kini terdeteksi.
+- Kata Inggris yang berjarak satu huruf dari kata umum Indonesia (`mobile`/`mobil`,
+  `national`/`nasional`) tidak otomatis dianggap asing, kecuali konteksnya asing
+  (`jaringan mobile broadband`).
+- Kata asing di dalam **kalimat berbahasa Inggris** (≥3 tetangga dalam jendela ±3 kata
+  berupa kata Inggris) hanya dicatat di CSV. Naskah perjanjian dua bahasa sebelumnya
+  menghasilkan ratusan highlight biru. Istilah asing di tengah kalimat Indonesia tetap
+  ditandai.
+- Istilah asing yang sama hanya di-highlight pada kemunculan pertama per dokumen.
+  Kemunculan berikutnya hanya dicatat di CSV. Lampiran daftar produk PP 28/2021 mengulang
+  `quick response code` dan `printed circuit board` di ratusan halaman (942 highlight → 387).
+
+Alternatif yang dipertimbangkan:
+- `wordfreq`: data CC BY-SA 4.0, sehingga turunannya wajib share-alike;
+- WordNet: hanya lemma;
+- `dwyl/english-words`: 466 ribu entri yang banyak sampahnya, sehingga ikut menutupi typo
+  bahasa Indonesia;
+- kamus hukum komersial seperti Black's Law: berhak cipta.
+
+### 3. Nama diri (`PROPER_NAME`, tidak di-highlight)
+
+Kandidat non-HIGH yang berhuruf awal kapital dianggap nama kalau memenuhi salah satu syarat:
+
+- nama penandatangan dokumen itu (dari metadata);
+- didahului kata penanda geografis (`Kabupaten`, `Kecamatan`, `Sungai`, `Danau`, `PKW`,
+  `Long`, `Nanga`, dst.), langsung atau lewat rantai kata kapital (`Kabupaten Kutai
+  Kartanegara`);
+- token nama wilayah di `wilayah.txt`. Isinya 48.107 token dari 91.599 wilayah (provinsi
+  s.d. desa) dari [`cahyadsn/wilayah`](https://github.com/cahyadsn/wilayah) (MIT,
+  `LICENSE-WILAYAH.txt`), yang bersumber dari Kepmendagri. Repo `emsifa/api-wilayah-indonesia`
+  tidak dipakai karena tidak berlisensi.
+
+Typo kata umum di dalam nama juga berhuruf kapital: `Kotamadya Daserah`, `Wilayah Kccamatan`,
+dan `Lembaran Negera` (*Negera* kebetulan nama sebuah desa). Karena itu token yang dekat
+dengan kata umum hanya diterima kalau kedua bukti, penanda geografis **dan** gazetteer,
+terpenuhi sekaligus. Contohnya `Long Midang`: *midang* dekat dengan bidang/sidang.
+
+### 4. Typo kata umum yang tidak terkonfirmasi
+
+Di V1, kandidat REVIEW yang sarannya tidak dipakai di tempat lain dalam dokumen menjadi
+`UNVERIFIED` (tidak di-highlight). Aturan ini ternyata juga menyembunyikan typo kata umum
+yang memang hanya sekali ditulis salah. Di V2, kandidat seperti itu kembali menjadi `TYPO`
+REVIEW kalau berjarak satu huruf dari kata umum korpus: `dnegan`, `Thaun`, `memimbang`,
+`tambaban`, `negcri`, `Mahkamah Agang`.
+
+Pengecualiannya:
+- dokumen ejaan lama;
+- halaman OCR;
+- potongan bertanda hubung;
+- token yang muncul >2 kali di dokumen (misalnya nama tempat di tabel: `Sangata` 50×);
+- nama wilayah.
+
+### 5. Spasi kontekstual (`detect_context_spacing`)
+
+Bagian ini menangani kesalahan yang hanya terlihat dari dua kata bersebelahan (V0 section 22).
+Aturannya hanya berlaku di halaman native, dan ambangnya diambil dari statistik korpus:
+
+| Pola | Contoh | Syarat |
+|---|---|---|
+| Awalan `di-`/`ke-` ditulis terpisah (HIGH) | `di maksud`, `di berikan`, `ke empat` | bentuk gabung ≥20× lebih sering dan muncul di ≥10 dokumen. `di situ` dan `di sesuatu` tidak ditandai |
+| Kata depan ditulis serangkai (REVIEW) | `didalam`, `diatas`, `dibidang`, `kedalam` | bentuk terpisah ≥2× lebih sering dan muncul di ≥20 dokumen. Kata kerja `didata` dan `dicetak` tidak ditandai |
+| Kata ulang tanpa tanda hubung | `masing masing`, `Bangsa Bangsa`, `Tojo Una Una` | bentuk berhubung ada di KBBI (HIGH) atau di korpus (REVIEW) |
+| Kata tertulis dua kali (TYPO REVIEW) | `dan dan`, `untuk untuk`, `tanggal tanggal` | satu baris, tanpa tanda baca di antaranya |
+
+`Pemerintah, pemerintah daerah` dan `PASAL DEMI PASAL. Pasal 1` tidak ditandai. Hasil pada
+sampel: 8 awalan terpisah, 141 kata depan serangkai, 5 kata ulang, dan 10 kata ganda.
+
+### 6. Ejaan lama
+
+- Era ditentukan dari **isi**, yaitu jumlah kata berejaan lama (`jang`, `oe`, `dj`, `tj`,
+  dst.) per 1.000 kata. Distribusinya bimodal: dokumen berejaan asli bernilai 30-126
+  (uu1-1945: 126), sedangkan salinan yang sudah diketik ulang dengan EYD bernilai ~0
+  walaupun tahunnya pra-1972. Ambangnya 20 (`HISTORICAL_DENSITY_MIN`). Kutipan judul UU
+  lama di dokumen modern (`Propinsi Djawa Timur`, UU 12/2023: 16) tetap di bawah ambang.
+- Di dokumen berejaan lama, ejaan lama itu otentik, sehingga `HISTORICAL_SPELLING` hanya
+  dicatat di CSV (uu1-1945: 401 highlight → 0). Di dokumen modern tetap di-highlight.
+- Ejaan serapan Belanda di dokumen pra-EYD dikenali sebagai ejaan lama: `legislatief`,
+  `personeel`, `otonoom`, `effektif`, `tarief`, `propaedeuse`. Salah ketik huruf ganda
+  (`daari`, `pembanngunan`, `ssampai`) tetap dianggap typo.
+
+### 7. OCR
+
+Scan murni tanpa text layer jarang ditemukan di korpus. Scan modern (2020+) umumnya sudah
+punya text layer OCR tak terlihat dari JDIH (`ocr_layer`), dan kualitasnya buruk. Uji
+dilakukan pada 24 halaman dari 6 PDF `ocr_layer`. Angka di tabel adalah persentase kata
+≥3 huruf yang tidak dikenal dictionary maupun korpus:
+
+| Varian | Kata tak dikenal | Waktu |
+|---|---|---|
+| Text layer bawaan JDIH | 2,41% (`fresioen`, `kmbaran`, `persetqjuan`) | 0 s |
+| OCR ulang Tesseract 300 dpi | **1,03%** (sisanya kebanyakan nama tempat) | 80 s |
+| + autocontrast + binarisasi Otsu | 1,05% | 80 s |
+| 400 dpi | 1,17% | 93 s |
+| `tessdata_best` (float) | 0,88% | 160 s |
+| `--user-words` kosakata korpus | 0,99% | 80 s |
+| OCR ulang per kata (crop 600 dpi, `--psm 7`) | 3 dari 36 kata membaik | - |
+
+Yang dipasang hanya **OCR ulang halaman `ocr_layer`**. Pilihan teks dibuat per halaman, yaitu
+teks yang kata tak dikenalnya lebih sedikit, sehingga halaman yang OCR bawaannya sudah bagus
+tidak dirugikan. Varian lain tidak memberi perbaikan yang sepadan dengan biaya atau
+kompleksitasnya.
+
+Pada 18 dokumen `ocr_layer` di sampel eval (768 halaman), kandidat turun dari 836 menjadi
+617, dan highlight `OCR_REVIEW` (salah baca yang tampil sebagai temuan) dari 201 menjadi 90.
+Tidak ada temuan `TYPO` yang hilang. Efek sampingnya, metadata ikut membaik: blok penetapan
+PP 32/2023 yang sebelumnya tidak terbaca kini lengkap, dan `2O Agustus 2O25` terbaca
+`20 Agustus 2025`. Biayanya ±3 detik per halaman jika diproses satu per satu (sekitar
+8 detik per halaman saat 8 proses berjalan paralel). Fitur ini bisa dimatikan dengan `--keep-ocr-layer`. Di Vercel (tanpa Tesseract)
+text layer bawaan tetap dipakai.
+
+## Batasan V2
+
+- Gold set (`eval/gold.csv`) belum dianotasi, jadi precision dan recall belum terukur.
+  Angka di atas berupa jumlah kandidat dan hasil pemeriksaan manual.
+- Konteks kalimat baru mencakup pola dua kata (awalan/kata depan, kata ulang, kata ganda).
+  Kesalahan kata nyata (`pasar` untuk `pasal`) dan tata bahasa belum ditangani. Langkah
+  berikutnya adalah confusion set berjarak satu huruf yang dinilai dengan trigram korpus.
+  Model bahasa (IndoBERT) baru dipertimbangkan kalau n-gram tidak cukup.
+- Kata depan serangkai (`diatas`, `didalam`) ditandai REVIEW sesuai PUEBI. Masalahnya,
+  bentuk ini juga lazim di korpus (`didalam` di 294 dokumen), sehingga hasilnya bisa terasa
+  ramai. Ambangnya diatur lewat konstanta `SPACING_PREPOSITION_*`.
+- Leksikon korpus mencerminkan isi `Peraturan_0911` saat dibangun. Potongan kata yang gagal
+  digabung (`gaimana`, `nasio`) ikut masuk. Bangun ulang leksikon setelah korpus berubah.
+- Nama tempat yang dekat dengan kata umum dan tidak didahului penanda (`Long Bawan` vs
+  *bawa*, `Gosong Awing`) masih bisa muncul sebagai REVIEW. Nama sungai/gunung yang tidak
+  ada di gazetteer bergantung pada kata penanda.
+- Istilah sah yang dekat dengan kata umum (`infestasi` vs *investasi*) bisa ikut naik dari
+  UNVERIFIED menjadi REVIEW.
+- OCR ulang menambah ±3 detik per halaman `ocr_layer`.
+- Dictionary KBBI tetap bersifat umum. Istilah hukum baru yang belum ada di korpus atau di
+  `legal_terms.txt` masih muncul sebagai REVIEW.

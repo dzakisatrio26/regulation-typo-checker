@@ -1,5 +1,5 @@
 """
-Typo Detector V1 - mendeteksi typo "obvious" pada PDF berbahasa Indonesia
+Typo Detector V2 - mendeteksi typo "obvious" pada PDF berbahasa Indonesia
 (text-layer maupun hasil scan lewat OCR fallback), menandai lokasinya lewat
 highlight di PDF (warna sesuai confidence), dan mengekspor laporan CSV.
 
@@ -64,6 +64,11 @@ OCR_UNCERTAIN_THRESHOLD = 75.0
 # teks ketikan, dan diperlakukan seperti halaman OCR.
 OCR_LAYER_INVISIBLE_RATIO = 0.5
 OCR_SOURCES = {"ocr", "ocr_layer"}
+# Halaman ocr_layer di-OCR ulang dengan Tesseract dan teks yang lebih baik
+# yang dipakai (_better_ocr_text). Preprocessing gambar (Otsu), 400 dpi,
+# tessdata_best, OCR ulang per kata, dan --user-words sudah diuji pada sampel
+# yang sama dan tidak memberi perbaikan berarti (lihat README).
+REOCR_TEXT_LAYER = True
 
 # fuzz.ratio menghitung transposisi huruf bersebelahan sebagai 2 operasi indel,
 # sehingga typo klasik seperti "Indoneisa" (9 huruf) hanya mendapat 88.9 dan
@@ -2963,6 +2968,40 @@ def historical_spelling_density(pages: list, dict_set: set, stemmer) -> tuple:
     return (1000 * hits / len(tokens) if tokens else 0.0), len(tokens)
 
 
+def _unknown_word_ratio(words: list, dict_set: set, stemmer, categories: dict) -> float:
+    """Rasio kata (>= 3 huruf) yang tidak dikenal dictionary maupun korpus: ukuran kualitas teks OCR."""
+    tokens = [normalize_word(item["text"]) for item in words]
+    tokens = [token for token in tokens if len(token) >= 3 and token.isalpha()]
+    if not tokens:
+        return 1.0
+    known = categories["common_df"]
+    unknown = sum(1 for token in tokens if token not in known and not _is_dictionary_valid(token, dict_set, stemmer))
+    return unknown / len(tokens)
+
+
+def _better_ocr_text(
+    page: fitz.Page, layer_words: list, dict_set: set, stemmer, categories: dict, verbose: bool, filename: str
+) -> tuple:
+    """
+    Halaman scan dengan text layer OCR tak terlihat (ocr_layer): OCR ulang
+    dengan Tesseract, lalu pakai teks yang kata tak dikenalnya lebih sedikit.
+    Pada 6 PDF JDIH 2023-2025 (24 halaman), text layer bawaan memuat 2,41%
+    kata rusak ("fresioen", "kmbaran"), OCR ulang 300 dpi 1,03% - sisanya
+    sebagian besar nama tempat. Return (words, source).
+    """
+    try:
+        ocr_words = extract_words_ocr(page, OCR_DPI / 72, OCR_LANG)
+    except Exception as exc:
+        if verbose:
+            print(f"[OCR ERROR] {filename} hal.{page.number + 1}: {exc}")
+        return layer_words, "ocr_layer"
+    layer_ratio = _unknown_word_ratio(layer_words, dict_set, stemmer, categories)
+    ocr_ratio = _unknown_word_ratio(ocr_words, dict_set, stemmer, categories)
+    if verbose:
+        print(f"[REOCR] {filename} hal.{page.number + 1}: kata tak dikenal layer {layer_ratio:.1%}, OCR {ocr_ratio:.1%}")
+    return (ocr_words, "ocr") if ocr_ratio < layer_ratio else (layer_words, "ocr_layer")
+
+
 def _signer_name_tokens(fields: list) -> set:
     """Token nama penandatangan ("jabatan / NAMA") dari metadata, untuk PROPER_NAME."""
     tokens = set()
@@ -3018,6 +3057,8 @@ def analyze_pdf(
             source = "ocr_layer" if is_ocr_text_layer(page) else "native"
             if source == "native":
                 mark_italic_words(page, words)
+            elif ocr_enabled and REOCR_TEXT_LAYER:
+                words, source = _better_ocr_text(page, words, dict_set, stemmer, categories, verbose, pdf_path.name)
         elif ocr_enabled:
             try:
                 words = extract_words_ocr(page, OCR_DPI / 72, OCR_LANG)
@@ -3100,6 +3141,17 @@ def analyze_pdf(
             if c.category == "HISTORICAL_SPELLING":
                 c.highlight = False
                 c.detail = f"dokumen berejaan lama ({density:.0f} per 1.000 kata); hanya CSV"
+    # Istilah asing cukup ditandai sekali per dokumen: lampiran daftar produk PP
+    # 28/2021 mengulang "quick response code" dan "printed circuit board" di
+    # ratusan halaman (942 highlight biru -> 387).
+    seen_foreign = set()
+    for c in all_candidates:
+        if c.category == "FOREIGN_TERM" and c.highlight:
+            token = normalize_word(c.original_word)
+            if token in seen_foreign:
+                c.highlight = False
+                c.detail = f"{c.detail}; kemunculan berikutnya (hanya CSV)" if c.detail else "kemunculan berikutnya (hanya CSV)"
+            seen_foreign.add(token)
     return DocumentAnalysis(
         all_candidates, metadata_fields, meta_candidates, pages, pages_skipped, year, historical_era, encoding_fixes,
         density, historical_document,
@@ -3308,7 +3360,7 @@ def build_corpus_lexicon(
 def main():
     global HIGH_THRESHOLD, REVIEW_THRESHOLD, MIN_WORD_LENGTH, OCR_LANG
     global OCR_DPI, NATIVE_TEXT_THRESHOLD, FREQUENCY_THRESHOLD, OCR_UNCERTAIN_THRESHOLD, SHOW_OCR_NOISE
-    global MARGIN_NOTES, SHOW_UNVERIFIED, DETECT_METADATA
+    global MARGIN_NOTES, SHOW_UNVERIFIED, DETECT_METADATA, REOCR_TEXT_LAYER
 
     # PDF (terutama hasil OCR/simbol asing) bisa berisi karakter yang tidak ada
     # di codepage default console Windows (mis. minus unicode '−', huruf Sirilik).
@@ -3320,7 +3372,7 @@ def main():
 
     script_dir = Path(__file__).resolve().parent
 
-    parser = argparse.ArgumentParser(description="Typo Detector V1 untuk PDF berbahasa Indonesia")
+    parser = argparse.ArgumentParser(description="Typo Detector V2 untuk PDF berbahasa Indonesia")
     parser.add_argument(
         "--input",
         type=Path,
@@ -3358,6 +3410,11 @@ def main():
         help="Panjang minimal native text (karakter) sebelum halaman dianggap perlu OCR",
     )
     parser.add_argument("--no-ocr", action="store_true", help="Matikan OCR fallback (halaman tanpa text layer dilewati)")
+    parser.add_argument(
+        "--keep-ocr-layer",
+        action="store_true",
+        help="Jangan OCR ulang halaman scan yang sudah punya text layer OCR (lebih cepat, teks OCR bawaan dipakai)",
+    )
     parser.add_argument(
         "--show-ocr-noise",
         action="store_true",
@@ -3404,6 +3461,7 @@ def main():
     MARGIN_NOTES = not args.no_margin_notes
     SHOW_UNVERIFIED = args.show_unverified
     DETECT_METADATA = not args.no_metadata
+    REOCR_TEXT_LAYER = not args.keep_ocr_layer
 
     kbbi_path = args.kbbi or (args.dictionary / "kbbi.csv")
     legal_terms_path = args.legal_terms or (args.dictionary / "legal_terms.txt")

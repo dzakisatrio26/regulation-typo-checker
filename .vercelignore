@@ -5,3 +5,5 @@ output/
 img_sample_test/
 tests/
 *.bak
+tmp/
+eval/

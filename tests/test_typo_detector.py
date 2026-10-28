@@ -455,6 +455,22 @@ class KosakataV2Test(unittest.TestCase):
         for word in ("pembanngunan", "daari"):
             self.assertEqual(self.classify(word, historical_era=True)["category"], "TYPO", word)
 
+    # --- fase 6: OCR ulang halaman ocr_layer ---
+
+    def test_ocr_ulang_pilih_teks_terbaik(self):  # PP 32/2023: text layer JDIH "fresioen", "kmbaran"
+        layer = [_word(t) for t in ("fresioen", "republik", "kmbaran", "negara")]
+        ocr = [_word(t) for t in ("presiden", "republik", "lembaran", "negara")]
+        original = td.extract_words_ocr
+        try:
+            td.extract_words_ocr = lambda page, zoom, lang: ocr
+            words, source = td._better_ocr_text(None, layer, self.dict_set, self.stemmer, self.categories, False, "x")
+            self.assertEqual((words, source), (ocr, "ocr"))
+            # text layer yang lebih bersih dipertahankan
+            words, source = td._better_ocr_text(None, ocr, self.dict_set, self.stemmer, self.categories, False, "x")
+            self.assertEqual(source, "ocr_layer")
+        finally:
+            td.extract_words_ocr = original
+
     # --- fase 4: spasi kontekstual ---
 
     def _spacing(self, *texts):
