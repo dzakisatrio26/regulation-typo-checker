@@ -433,6 +433,38 @@ class KosakataV2Test(unittest.TestCase):
         result = self.classify("dnegan", words, 1, categories, historical_era=True)
         self.assertEqual(result["category"], td.UNVERIFIED_CATEGORY)
 
+    # --- fase 4: spasi kontekstual ---
+
+    def _spacing(self, *texts):
+        words = [_word(t, word=i) for i, t in enumerate(texts)]
+        found = td.detect_context_spacing(words, 1, "x.pdf", self.dict_set, self.stemmer, self.categories)
+        return [(c.original_word, c.suggestion, c.status, c.category) for c in found]
+
+    def test_awalan_di_ditulis_terpisah(self):  # V0 section 22 "yang di maksud", UU 1945 "di berikan"
+        self.assertEqual(self._spacing("yang", "di", "maksud", "dalam"), [("di maksud", "dimaksud", "HIGH", "SPACING")])
+        self.assertEqual(self._spacing("Pasal", "ke", "empat")[0][1], "keempat")
+        # bentuk terpisah yang sah, dan nama tempat
+        for texts in (("di", "situ"), ("di", "sesuatu", "tempat"), ("di", "atas"), ("di", "Jakarta")):
+            self.assertEqual(self._spacing(*texts), [], texts)
+
+    def test_kata_depan_ditulis_serangkai(self):  # UU 1951 "didalam", UU 1948 "diatas"
+        self.assertEqual(self._spacing("berada", "didalam", "ruang"), [("didalam", "di dalam", "REVIEW", "SPACING")])
+        # kata kerja berawalan di- tidak ditandai
+        for word in ("didata", "dicetak", "ditetapkan", "disamping"):
+            self.assertEqual(self._spacing("yang", word), [], word)
+
+    def test_kata_ulang_dan_kata_ganda(self):  # uu40-1999 "Bangsa Bangsa", PP 1994 "dalam dalam"
+        self.assertEqual(self._spacing("batang", "masing", "masing", "terdiri"),
+                         [("masing masing", "masing-masing", "HIGH", "SPACING")])
+        self.assertEqual(self._spacing("Perserikatan", "Bangsa", "Bangsa")[0][1], "bangsa-bangsa")
+        for texts in (("tinggi", "dalam", "dalam", "skala"), ("pasal", "2", "dan", "dan", "4")):
+            self.assertEqual([c[2:] for c in self._spacing(*texts)], [("REVIEW", "TYPO")], texts)
+        # nama tempat yang tercatat di korpus mendapat tanda hubung (Perpres 74/2008 "Kab. Tojo Una Una")
+        self.assertEqual(self._spacing("Kab.", "Tojo", "Una", "Una")[0][1:3], ("una-una", "REVIEW"))
+        # dipisah tanda baca, atau nama yang tidak dikenal
+        for texts in (("oleh", "Pemerintah,", "pemerintah", "daerah"), ("Nusa", "Lembongan", "Lembongan")):
+            self.assertEqual(self._spacing(*texts), [], texts)
+
 
 def _page_from_lines(page_number, lines):
     """Halaman sintetis: satu baris teks per baris visual, kata berjarak normal."""

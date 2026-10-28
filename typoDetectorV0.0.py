@@ -122,6 +122,23 @@ COMMON_WORD_MIN_DOCS = 100
 # identik, nama tempat di tabel ("Sangata" 50x) berulang.
 COMMON_TYPO_MAX_REPEATS = 2
 
+# Spasi kontekstual (detect_context_spacing), dikalibrasi pada sampel eval:
+# "di maksud" (dimaksud 3.599 dokumen vs 15), "ke empat" (612 vs 6), tetapi
+# "di sesuatu" (18 vs 5) dan "di situ" (11 vs 5) sah.
+SPACING_PREFIX_MIN_DOCS = 10
+SPACING_PREFIX_RATIO = 20
+# "didalam" (1.206 vs 294), "diatas" (1.383 vs 525); "disamping" (460 vs 363)
+# dan kata kerja "didata" (7 vs 4) tidak ditandai.
+SPACING_PREPOSITION_MIN_DOCS = 20
+SPACING_PREPOSITION_RATIO = 2
+SPACING_REDUPLICATION_MIN_DOCS = 20
+# Kata fungsi yang tertulis dua kali selalu kata ganda ("dalam dalam" bukan
+# kata ulang "dalam-dalam", walaupun bentuk itu ada di KBBI).
+FUNCTION_WORDS = {
+    "yang", "dan", "atau", "di", "ke", "dari", "dalam", "pada", "untuk", "dengan", "oleh", "ini", "itu", "tidak",
+    "akan", "sebagai", "bagi", "terhadap", "atas", "serta", "tersebut", "adalah", "juga", "dapat",
+}
+
 HIGH_COLOR = (1, 0, 0)  # merah - kandidat typo kuat (confidence tinggi)
 REVIEW_COLOR = (1, 1, 0)  # kuning - confidence rendah, perlu review manual
 HISTORICAL_COLOR = (1, 0.5, 0)  # oranye - ejaan historis
@@ -385,6 +402,19 @@ def _load_corpus_lexicon(path: Path) -> dict:
     return lexicon
 
 
+def _load_preposition_pairs(path: Path) -> dict:
+    """(kata depan, kata berikutnya) -> doc_freq dari corpus_bigrams.csv; {} kalau belum dibuat."""
+    if not path.exists():
+        return {}
+    pairs = {}
+    with open(path, encoding="utf-8", newline="") as f:
+        for row in csv.reader(f):
+            if len(row) < 3 or row[0].startswith("#") or row[0] == "preposition":
+                continue
+            pairs[(row[0], row[1])] = int(row[2])
+    return pairs
+
+
 def common_words(lexicon: dict) -> set:
     """Kata valid (termasuk berimbuhan, "pelaksanaannya") yang muncul di >= COMMON_WORD_MIN_DOCS dokumen."""
     return {token for token, (df, valid) in lexicon.items() if df >= COMMON_WORD_MIN_DOCS and int(valid)}
@@ -418,6 +448,7 @@ def load_dictionary_with_categories(
         "wilayah": _load_word_file(dictionary_dir / "wilayah.txt"),
         "common": common_words(corpus_lexicon),
         "common_df": {token: df for token, (df, _) in corpus_lexicon.items()},
+        "preposition_pairs": _load_preposition_pairs(dictionary_dir / "corpus_bigrams.csv"),
     }
     return words, list(words), categories
 
@@ -1215,6 +1246,7 @@ def classify_word(
         "wilayah": set(),
         "common": set(),
         "common_df": {},
+        "preposition_pairs": {},
         "document_names": set(),  # diisi analyze_pdf: token nama penandatangan dari metadata
         "document_token_counts": {},  # diisi analyze_pdf: jumlah kemunculan tiap token di dokumen
         "document_vocabulary": None,  # diisi process_pdf: semua token dokumen yang sedang diperiksa
@@ -1551,6 +1583,145 @@ def classify_ocr_candidates(candidates: list) -> None:
         else:
             c.category = "OCR_REVIEW"
         c.status = "INFO"
+
+
+def _pair_candidate(
+    words: list, index: int, page_number: int, filename: str, original: str, suggestion: str, status: str,
+    category: str, detail: str,
+) -> TypoCandidate:
+    """Kandidat yang mencakup words[index] dan words[index + 1] (highlight per kata)."""
+    first, second = words[index], words[index + 1]
+    same_line = (first["block"], first["line"]) == (second["block"], second["line"])
+    bbox = tuple(fitz.Rect(first["bbox"]) | fitz.Rect(second["bbox"])) if same_line else first["bbox"]
+    return TypoCandidate(
+        file=filename,
+        page=page_number,
+        original_word=original,
+        suggestion=suggestion,
+        similarity=fuzz.ratio(normalize_word(original), suggestion),
+        bbox=bbox,
+        block=first["block"],
+        line=first["line"],
+        word=first["word"],
+        status=status,
+        source="native",
+        category=category,
+        context=_context_text(words, index),
+        detail=detail,
+        bboxes=(first["bbox"], second["bbox"]),
+    )
+
+
+def detect_context_spacing(
+    words: list, page_number: int, filename: str, dict_set: set, stemmer, categories: dict
+) -> list:
+    """
+    Kesalahan yang hanya terlihat dari dua kata bersebelahan, padahal tiap
+    katanya valid (V0 section 22: "di ubah", "yang di maksud"). Statistik dari
+    korpus (corpus_lexicon.csv dan corpus_bigrams.csv), khusus halaman native:
+
+    - awalan di-/ke- ditulis terpisah: "di maksud" (dimaksud di 3.599 dokumen,
+      "di maksud" di 15), "ke empat". Bentuk gabungan harus >=
+      SPACING_PREFIX_RATIO kali lebih sering daripada bentuk terpisah, jadi
+      "di situ"/"di sesuatu" (keduanya lazim) tidak ditandai;
+    - kata depan di/ke ditulis serangkai: "didalam" (terpisah 1.206 dokumen,
+      serangkai 294), "dibidang". Bentuk terpisah harus >= SPACING_PREPOSITION_RATIO
+      kali lebih sering dan muncul di >= SPACING_PREPOSITION_MIN_DOCS dokumen,
+      supaya kata kerja "didata" (vs "di data") tidak ikut;
+    - kata ulang tanpa tanda hubung ("Bangsa Bangsa", "masing masing") atau
+      kata yang tertulis dua kali ("dan dan", "untuk untuk"), hanya kalau
+      keduanya satu baris tanpa tanda baca di antaranya ("Pemerintah,
+      pemerintah daerah" dan "PASAL DEMI PASAL. Pasal 1" tidak ditandai).
+    """
+    pairs = categories["preposition_pairs"]
+    corpus_df = categories["common_df"]
+    if not corpus_df:
+        return []
+    candidates = []
+    normalized = [normalize_word(item["text"]) for item in words]
+    for i in range(len(words) - 1):
+        first, second = normalized[i], normalized[i + 1]
+        raw_first = words[i]["text"]
+        raw_second = words[i + 1]["text"]
+        core_second = _STRIP_PATTERN.sub("", raw_second)
+        if first in ("di", "ke") and second.isalpha() and raw_first.isalpha():
+            # "di Jakarta" (nama diri) tidak pernah digabung; judul kapital semua tetap diperiksa.
+            if core_second[:1].isupper() and not (core_second.isupper() and raw_first.isupper()):
+                continue
+            joined = first + second
+            joined_df, pair_df = corpus_df.get(joined, 0), pairs.get((first, second), 0)
+            if joined_df >= SPACING_PREFIX_MIN_DOCS and joined_df >= SPACING_PREFIX_RATIO * max(pair_df, 1):
+                candidates.append(
+                    _pair_candidate(
+                        words, i, page_number, filename, f"{raw_first} {raw_second}", joined, "HIGH", "SPACING",
+                        f"awalan {first}- ditulis terpisah (korpus: '{joined}' di {joined_df} dokumen, "
+                        f"'{first} {second}' di {pair_df})",
+                    )
+                )
+            continue
+        same_line = (words[i]["block"], words[i]["line"]) == (words[i + 1]["block"], words[i + 1]["line"])
+        if (
+            first == second
+            and len(first) >= 2
+            and first.isalpha()
+            and same_line
+            and raw_first[-1:].isalnum()
+            and raw_second[:1].isalnum()
+        ):
+            reduplicated = f"{first}-{second}"
+            # Nama berhuruf kapital cukup tercatat di korpus ("Fak Fak" -> Fak-Fak).
+            min_docs = CORPUS_MIN_DOCS if _is_capitalized(raw_first) else SPACING_REDUPLICATION_MIN_DOCS
+            original = f"{raw_first} {raw_second}"
+            # Kata fungsi ("dalam dalam", "yang yang") selalu kata ganda, bukan kata ulang.
+            if first not in FUNCTION_WORDS and (
+                reduplicated in dict_set or corpus_df.get(reduplicated, 0) >= min_docs
+            ):
+                status = "HIGH" if reduplicated in dict_set else "REVIEW"
+                candidates.append(
+                    _pair_candidate(
+                        words, i, page_number, filename, original, reduplicated, status, "SPACING",
+                        "kata ulang tanpa tanda hubung",
+                    )
+                )
+            # Nama diri yang kebetulan berulang ("Tojo Una Una") bukan kata ganda.
+            elif not _is_capitalized(raw_first) or _is_dictionary_valid(first, dict_set, stemmer):
+                candidates.append(
+                    _pair_candidate(
+                        words, i, page_number, filename, original, first, "REVIEW", "TYPO",
+                        "kata yang sama tertulis dua kali",
+                    )
+                )
+    for i, token in enumerate(normalized):
+        prefix, rest = token[:2], token[2:]
+        if prefix not in ("di", "ke") or len(rest) < 3 or not token.isalpha():
+            continue
+        # Token tak valid sudah diperiksa process_page (pemecahan spasi).
+        if not _is_dictionary_valid(token, dict_set, stemmer):
+            continue
+        joined_df, pair_df = corpus_df.get(token, 0), pairs.get((prefix, rest), 0)
+        if pair_df >= SPACING_PREPOSITION_MIN_DOCS and pair_df >= SPACING_PREPOSITION_RATIO * max(joined_df, 1):
+            item = words[i]
+            candidates.append(
+                TypoCandidate(
+                    file=filename,
+                    page=page_number,
+                    original_word=item.get("raw_text", item["text"]),
+                    suggestion=f"{prefix} {rest}",
+                    similarity=fuzz.ratio(token, f"{prefix} {rest}"),
+                    bbox=item["bbox"],
+                    block=item["block"],
+                    line=item["line"],
+                    word=item["word"],
+                    status="REVIEW",
+                    source="native",
+                    category="SPACING",
+                    context=_context_text(words, i),
+                    detail=f"kata depan {prefix} ditulis serangkai (korpus: '{prefix} {rest}' di {pair_df} "
+                    f"dokumen, '{token}' di {joined_df})",
+                    bboxes=tuple(item.get("parts", ())),
+                )
+            )
+    return candidates
 
 
 def apply_frequency_downgrade(candidates: list, threshold: int) -> None:
@@ -2868,6 +3039,10 @@ def analyze_pdf(
                 historical_era=historical_era,
             )
         )
+        if source == "native":
+            all_candidates.extend(
+                detect_context_spacing(words, page_number, pdf_path.name, dict_set, stemmer, document_categories)
+            )
 
     classify_ocr_candidates(all_candidates)
     apply_frequency_downgrade(all_candidates, FREQUENCY_THRESHOLD)
