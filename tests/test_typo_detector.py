@@ -433,6 +433,28 @@ class KosakataV2Test(unittest.TestCase):
         result = self.classify("dnegan", words, 1, categories, historical_era=True)
         self.assertEqual(result["category"], td.UNVERIFIED_CATEGORY)
 
+    # --- fase 5: ejaan lama ---
+
+    def test_kepadatan_ejaan_lama(self):  # uu1-1945: 126 per 1.000 kata; salinan EYD: 0
+        old = ["anggauta", "jang", "mendjadi", "rakjat", "daerah", "dan", "itu", "badan", "kepala", "pemerintah"] * 30
+        density, count = td.historical_spelling_density([(1, [_word(t) for t in old], "native")],
+                                                        self.dict_set, self.stemmer)
+        self.assertEqual(count, 300)
+        self.assertGreaterEqual(density, td.HISTORICAL_DENSITY_MIN)
+        modern = [w.replace("jang", "yang").replace("mendjadi", "menjadi").replace("rakjat", "rakyat") for w in old]
+        density, _ = td.historical_spelling_density([(1, [_word(t) for t in modern], "native")],
+                                                    self.dict_set, self.stemmer)
+        self.assertEqual(density, 0)
+
+    def test_ejaan_belanda_di_dokumen_pra_eyd(self):  # uu1-1945 "legislatief", UU 1961 "personeel"
+        for word, modern in (("legislatief", "legislatif"), ("personeel", "personel"), ("effektif", "efektif")):
+            result = self.classify(word, historical_era=True)
+            self.assertEqual((result["category"], result["suggestion"]), ("HISTORICAL_SPELLING", modern), word)
+            self.assertNotEqual(self.classify(word)["category"], "HISTORICAL_SPELLING", word)
+        # salah ketik huruf ganda tetap typo walaupun dokumennya pra-EYD
+        for word in ("pembanngunan", "daari"):
+            self.assertEqual(self.classify(word, historical_era=True)["category"], "TYPO", word)
+
     # --- fase 4: spasi kontekstual ---
 
     def _spacing(self, *texts):

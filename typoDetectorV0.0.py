@@ -105,6 +105,16 @@ STATIC_OCR_CONFUSIONS = {
 # Dokumen sebelum EYD (1972) memakai ejaan lama, sehingga aturan "j" -> "y"
 # boleh berlaku umum, bukan hanya untuk kata di historical_terms.txt.
 HISTORICAL_ERA_END_YEAR = 1972
+# Era juga ditentukan dari isi: dokumen dengan >= N kata berejaan lama
+# ("jang", "djuga", "oentoek") per 1.000 kata ditulis dalam ejaan aslinya
+# (uu1-1945: 126, UU 1/1953: 96, PP 41/1950: 30), sedangkan salinan yang sudah
+# diketik ulang dengan EYD bernilai ~0 walaupun tahunnya pra-1972. Kutipan
+# judul UU lama di dokumen modern ("Propinsi Djawa Timur", UU 12/2023: 16)
+# di bawah ambang. Di dokumen berejaan lama, HISTORICAL_SPELLING otentik dan
+# hanya dicatat di CSV.
+HISTORICAL_DENSITY_MIN = 20.0
+HISTORICAL_DENSITY_MIN_TOKENS = 200
+_HISTORICAL_MARKERS = ("oe", "dj", "tj", "nj", "sj")
 
 # Leksikon korpus: token yang muncul di >= N dokumen berbeda dianggap valid.
 # Untuk leksikon korpus penuh (build_corpus_lexicon.py), token juga harus muncul
@@ -914,6 +924,21 @@ def _historical_forms(normalized: str) -> list:
     return forms
 
 
+def _dutch_forms(normalized: str) -> list:
+    """
+    Bentuk modern dari ejaan serapan Belanda yang lazim di dokumen pra-EYD:
+    "legislatief" -> legislatif, "personeel" -> personel, "otonoom" -> otonom,
+    "effektif" -> efektif, "propaedeuse" -> propedeuse, "tarief" -> tarif.
+    Sengaja terbatas pada pola khas Belanda (akhiran, "ae", "ph", konsonan
+    ganda di tengah kata selain "nn"), supaya salah ketik huruf ganda
+    ("daari", "pembanngunan", "ssampai") tetap terdeteksi sebagai typo.
+    """
+    modern = re.sub(r"(?:ief|iil|eel|aal|oom|oog)$", lambda m: m.group(0)[0] + m.group(0)[2], normalized)
+    modern = modern.replace("ae", "e").replace("ph", "f")
+    modern = re.sub(r"(?<=\w)([bcdfgklmprst])\1", r"\1", modern)
+    return [modern] if modern != normalized else []
+
+
 def _historical_suggestion(
     normalized: str, dict_set: set, stemmer, categories: dict, historical_era: bool = False
 ) -> str:
@@ -937,6 +962,8 @@ def _historical_suggestion(
     for modern in _historical_forms(normalized):
         if _is_dictionary_valid(modern, dict_set, stemmer):
             return modern
+    if historical_era:
+        return next((modern for modern in _dutch_forms(normalized) if modern in dict_set), "")
     return ""
 
 
@@ -2918,6 +2945,24 @@ def export_metadata_csv(fields: list, output_path: Path) -> None:
     pd.DataFrame(rows, columns=columns).to_csv(output_path, index=False, encoding="utf-8-sig")
 
 
+def historical_spelling_density(pages: list, dict_set: set, stemmer) -> tuple:
+    """
+    (kata berejaan lama per 1.000 kata, jumlah kata) di halaman dokumen: kata
+    tak dikenal dictionary bermarker oe/dj/tj/nj/sj atau "jang" yang bentuk
+    modernnya valid.
+    """
+    tokens = [normalize_word(item["text"]) for _, words, _ in pages for item in words]
+    tokens = [token for token in tokens if len(token) >= 3 and token.isalpha()]
+    hits = sum(
+        1
+        for token in tokens
+        if (token == "jang" or any(marker in token for marker in _HISTORICAL_MARKERS))
+        and not _is_dictionary_valid(token, dict_set, stemmer)
+        and any(_is_dictionary_valid(modern, dict_set, stemmer) for modern in _historical_forms(token))
+    )
+    return (1000 * hits / len(tokens) if tokens else 0.0), len(tokens)
+
+
 def _signer_name_tokens(fields: list) -> set:
     """Token nama penandatangan ("jabatan / NAMA") dari metadata, untuk PROPER_NAME."""
     tokens = set()
@@ -2940,6 +2985,8 @@ class DocumentAnalysis:
     year: Optional[int]
     historical_era: bool
     encoding_fixes: dict
+    historical_density: float = 0.0  # kata berejaan lama per 1.000 kata
+    historical_document: bool = False  # ditulis dalam ejaan lama (bukan salinan EYD)
 
 
 def analyze_pdf(
@@ -2958,7 +3005,6 @@ def analyze_pdf(
     process_pdf supaya evaluasi korpus (eval/) tidak perlu menulis PDF.
     """
     year = detect_document_year(pdf_path, doc)
-    historical_era = year is not None and year < HISTORICAL_ERA_END_YEAR
 
     # Pass 1: ekstraksi seluruh halaman dulu, karena perbaikan encoding
     # dipelajari dari statistik satu dokumen penuh.
@@ -2995,6 +3041,9 @@ def analyze_pdf(
     all_candidates = apply_encoding_fixes(pages, encoding_fixes, pdf_path.name, dict_set, stemmer)
     if verbose and encoding_fixes:
         print(f"[ENCODING] {pdf_path.name}: " + ", ".join(f"'{ch}' -> '{r}'" for ch, r in encoding_fixes.items()))
+    density, token_count = historical_spelling_density(pages, dict_set, stemmer)
+    historical_document = token_count >= HISTORICAL_DENSITY_MIN_TOKENS and density >= HISTORICAL_DENSITY_MIN
+    historical_era = historical_document or (year is not None and year < HISTORICAL_ERA_END_YEAR)
 
     # Metadata dibaca dari kata yang encoding-nya sudah diperbaiki ("UNDANG-UNDANG")
     # tapi belum di-rejoin (bbox masih per kata). Kandidatnya sengaja terpisah dari
@@ -3046,8 +3095,14 @@ def analyze_pdf(
 
     classify_ocr_candidates(all_candidates)
     apply_frequency_downgrade(all_candidates, FREQUENCY_THRESHOLD)
+    if historical_document:
+        for c in all_candidates:
+            if c.category == "HISTORICAL_SPELLING":
+                c.highlight = False
+                c.detail = f"dokumen berejaan lama ({density:.0f} per 1.000 kata); hanya CSV"
     return DocumentAnalysis(
-        all_candidates, metadata_fields, meta_candidates, pages, pages_skipped, year, historical_era, encoding_fixes
+        all_candidates, metadata_fields, meta_candidates, pages, pages_skipped, year, historical_era, encoding_fixes,
+        density, historical_document,
     )
 
 
@@ -3109,7 +3164,11 @@ def process_pdf(
 
     if verbose:
         skip_note = f", {pages_skipped} halaman dilewati" if pages_skipped else ""
-        era_note = f", tahun {year}{' (ejaan lama)' if historical_era else ''}" if year else ""
+        era_note = f", tahun {year}" if year else ""
+        if analysis.historical_document:
+            era_note += f", ejaan lama {analysis.historical_density:.0f}/1000 kata (HISTORICAL hanya CSV)"
+        elif historical_era:
+            era_note += " (era pra-EYD)"
         category_note = ", ".join(f"{category}={count}" for category, count in sorted(category_counts.items()))
         print(
             f"[OK] {pdf_path.name}: {len(all_candidates)} kandidat, {highlighted_count} di-highlight "
