@@ -13,6 +13,14 @@ Response JSON:
       "checked_pdf": "<base64>"   # PDF dengan highlight + catatan margin
     }
 
+Dengan header `X-Progress: 1`, response berupa NDJSON (satu objek JSON per
+baris) yang dikirim bertahap: {"type": "progress", "stage", "done", "total",
+"note"} selama pemeriksaan, lalu {"type": "result", ...objek di atas} atau
+{"type": "error", "error"}. Halaman web memakainya untuk progress bar. Tanpa
+header itu, response tetap satu objek JSON seperti di atas.
+
+GET /api/check mengembalikan konfigurasi server: {"ocr_enabled", "max_upload_mb"}.
+
 Dipakai sebagai Vercel Python Function (class `handler`), atau dijalankan
 langsung untuk uji lokal - menyajikan public/index.html di http://localhost:8000:
 
@@ -26,6 +34,7 @@ import os
 import re
 import sys
 import tempfile
+import time
 from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -63,14 +72,19 @@ def _resources():
         dictionary / "kbbi.csv", dictionary / "legal_terms.txt", dictionary
     )
     stemmer = td.KbbiStemmer(dict_set)
-    # TYPO_DISABLE_OCR=1 mensimulasikan lingkungan Vercel (tanpa Tesseract) saat uji lokal.
-    ocr_enabled = not os.environ.get("TYPO_DISABLE_OCR")
-    if ocr_enabled:
-        try:
-            td.pytesseract.get_tesseract_version()
-        except Exception:
-            ocr_enabled = False
-    return dict_set, dict_list, categories, stemmer, ocr_enabled
+    return dict_set, dict_list, categories, stemmer, _ocr_available()
+
+
+@lru_cache(maxsize=1)
+def _ocr_available() -> bool:
+    """Binary Tesseract tersedia? TYPO_DISABLE_OCR=1 mensimulasikan Vercel saat uji lokal."""
+    if os.environ.get("TYPO_DISABLE_OCR"):
+        return False
+    try:
+        td.pytesseract.get_tesseract_version()
+    except Exception:
+        return False
+    return True
 
 
 def _safe_filename(raw: str) -> str:
@@ -79,8 +93,13 @@ def _safe_filename(raw: str) -> str:
     return name if name.lower().endswith(".pdf") else f"{name}.pdf"
 
 
-def check_pdf(filename: str, data: bytes) -> dict:
-    """Jalankan typo checker pada satu PDF (di folder sementara) dan kemas hasilnya."""
+def check_pdf(filename: str, data: bytes, progress=None) -> dict:
+    """
+    Jalankan typo checker pada satu PDF (di folder sementara) dan kemas hasilnya.
+    progress(stage, done, total, note) diteruskan ke process_pdf.
+    """
+    if progress is not None:
+        progress("load", 0, 1, "")
     dict_set, dict_list, categories, stemmer, ocr_enabled = _resources()
     with tempfile.TemporaryDirectory() as tmp:
         tmp_dir = Path(tmp)
@@ -89,7 +108,7 @@ def check_pdf(filename: str, data: bytes) -> dict:
         output_dir = tmp_dir / "output"
         output_dir.mkdir()
         summary = td.process_pdf(
-            pdf_path, output_dir, dict_set, dict_list, stemmer, categories, ocr_enabled=ocr_enabled
+            pdf_path, output_dir, dict_set, dict_list, stemmer, categories, ocr_enabled=ocr_enabled, progress=progress
         )
         stem = pdf_path.stem
         rows = td.pd.read_csv(output_dir / f"{stem}_typos.csv", encoding="utf-8-sig").fillna("")
@@ -131,11 +150,50 @@ class handler(BaseHTTPRequestHandler):
         if not data.startswith(b"%PDF-"):
             return self._send_json(400, {"error": "File bukan PDF."})
         filename = _safe_filename(unquote(self.headers.get("X-Filename", "dokumen.pdf")))
+        if self.headers.get("X-Progress") == "1":
+            return self._stream_check(filename, data)
         try:
             result = check_pdf(filename, data)
         except Exception as exc:
             return self._send_json(500, {"error": f"Gagal memproses PDF: {exc}"})
         self._send_json(200, result)
+
+    def do_GET(self):
+        self._send_json(200, {"ocr_enabled": _ocr_available(), "max_upload_mb": MAX_UPLOAD_BYTES / 1024 / 1024})
+
+    def _stream_check(self, filename: str, data: bytes) -> None:
+        """
+        NDJSON bertahap: progress per halaman lalu hasil. Tanpa Content-Length
+        (HTTP/1.0), body berakhir saat koneksi ditutup. Platform yang menahan
+        response sampai selesai (mungkin Vercel) tetap benar: semua baris tiba
+        sekaligus, dan halaman web memakai progress perkiraan sampai saat itu.
+        """
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+        self.close_connection = True
+        last = {"stage": None, "time": 0.0}
+
+        def emit(payload: dict) -> None:
+            self.wfile.write((json.dumps(payload, ensure_ascii=False, default=str) + "\n").encode("utf-8"))
+            self.wfile.flush()
+
+        def progress(stage: str, done: int, total: int, note: str) -> None:
+            # Batasi ±5 baris per detik, kecuali pergantian tahap dan awal OCR.
+            now = time.monotonic()
+            if stage == last["stage"] and note != "ocr" and done < total and now - last["time"] < 0.2:
+                return
+            last.update(stage=stage, time=now)
+            emit({"type": "progress", "stage": stage, "done": done, "total": total, "note": note})
+
+        try:
+            result = check_pdf(filename, data, progress)
+        except Exception as exc:
+            emit({"type": "error", "error": f"Gagal memproses PDF: {exc}"})
+            return
+        emit({"type": "result", **result})
 
     def _send_json(self, status: int, payload: dict) -> None:
         body = json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8")
@@ -151,7 +209,10 @@ class LocalHandler(handler):
     """Server uji lokal: GET / -> public/index.html, POST /api/check -> typo checker."""
 
     def do_GET(self):
-        if urlparse(self.path).path not in ("/", "/index.html"):
+        path = urlparse(self.path).path
+        if path == "/api/check":
+            return super().do_GET()
+        if path not in ("/", "/index.html"):
             self.send_error(404)
             return
         body = (ROOT / "public" / "index.html").read_bytes()

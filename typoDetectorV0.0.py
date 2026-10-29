@@ -18,7 +18,7 @@ from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass
 from datetime import date
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 import fitz
 import pandas as pd
@@ -3014,6 +3014,16 @@ def _signer_name_tokens(fields: list) -> set:
     return tokens
 
 
+def _report(progress: Optional[Callable], stage: str, done: int, total: int, note: str = "") -> None:
+    """
+    Laporkan kemajuan ke pemanggil (halaman web): stage "extract" (baca teks /
+    OCR per halaman, note="ocr" sebelum halaman di-OCR), "classify" (per
+    halaman), "output" (highlight, catatan margin, simpan PDF dan CSV).
+    """
+    if progress is not None:
+        progress(stage, done, total, note)
+
+
 @dataclass
 class DocumentAnalysis:
     """Hasil analyze_pdf: semua yang dibutuhkan untuk menandai dan melaporkan satu PDF."""
@@ -3039,19 +3049,23 @@ def analyze_pdf(
     categories,
     verbose: bool = False,
     ocr_enabled: bool = True,
+    progress: Optional[Callable] = None,
 ) -> DocumentAnalysis:
     """
     Extract (native, fallback OCR per halaman) -> perbaikan encoding per
     dokumen -> metadata -> classify, tanpa mengubah `doc`. Dipisah dari
     process_pdf supaya evaluasi korpus (eval/) tidak perlu menulis PDF.
+    `progress(stage, done, total, note)` dipanggil per halaman (lihat _report).
     """
     year = detect_document_year(pdf_path, doc)
+    page_total = len(doc)
 
     # Pass 1: ekstraksi seluruh halaman dulu, karena perbaikan encoding
     # dipelajari dari statistik satu dokumen penuh.
     pages = []
     pages_skipped = 0
     for page_number, page in enumerate(doc, start=1):
+        _report(progress, "extract", page_number - 1, page_total)
         native_text = page.get_text().strip()
 
         if len(native_text) >= NATIVE_TEXT_THRESHOLD:
@@ -3060,8 +3074,10 @@ def analyze_pdf(
             if source == "native":
                 mark_italic_words(page, words)
             elif ocr_enabled and REOCR_TEXT_LAYER:
+                _report(progress, "extract", page_number - 1, page_total, "ocr")
                 words, source = _better_ocr_text(page, words, dict_set, stemmer, categories, verbose, pdf_path.name)
         elif ocr_enabled:
+            _report(progress, "extract", page_number - 1, page_total, "ocr")
             try:
                 words = extract_words_ocr(page, OCR_DPI / 72, OCR_LANG)
             except Exception as exc:
@@ -3079,6 +3095,7 @@ def analyze_pdf(
                 print(f"[SKIP HAL] {pdf_path.name} hal.{page_number}: tidak ada teks (native maupun OCR)")
             continue
         pages.append((page_number, words, source))
+    _report(progress, "extract", page_total, page_total)
 
     encoding_fixes = learn_encoding_fixes(pages, dict_set, stemmer)
     all_candidates = apply_encoding_fixes(pages, encoding_fixes, pdf_path.name, dict_set, stemmer)
@@ -3116,7 +3133,8 @@ def analyze_pdf(
         # saran kandidat REVIEW di _attested_suggestion.
         "document_dictionary_words": sorted(document_vocabulary & dict_set),
     }
-    for page_number, words, source in pages:
+    for done, (page_number, words, source) in enumerate(pages):
+        _report(progress, "classify", done, len(pages))
         all_candidates.extend(
             process_page(
                 doc[page_number - 1],
@@ -3135,6 +3153,8 @@ def analyze_pdf(
             all_candidates.extend(
                 detect_context_spacing(words, page_number, pdf_path.name, dict_set, stemmer, document_categories)
             )
+
+    _report(progress, "classify", len(pages), len(pages))
 
     classify_ocr_candidates(all_candidates)
     apply_frequency_downgrade(all_candidates, FREQUENCY_THRESHOLD)
@@ -3169,13 +3189,15 @@ def process_pdf(
     categories,
     verbose: bool = False,
     ocr_enabled: bool = True,
+    progress: Optional[Callable] = None,
 ) -> dict:
     """
     Proses satu PDF end-to-end: analyze_pdf -> highlight -> save.
     Return ringkasan {"status": "ok", "candidates": int, ...}.
     """
     doc = fitz.open(pdf_path)
-    analysis = analyze_pdf(doc, pdf_path, dict_set, dict_list, stemmer, categories, verbose, ocr_enabled)
+    analysis = analyze_pdf(doc, pdf_path, dict_set, dict_list, stemmer, categories, verbose, ocr_enabled, progress)
+    _report(progress, "output", 0, 1)
     all_candidates = analysis.candidates
     metadata_fields = analysis.metadata_fields
     meta_candidates = analysis.meta_candidates
@@ -3204,6 +3226,7 @@ def process_pdf(
     export_summary_csv(all_candidates, summary_path, SHOW_OCR_NOISE)
     if DETECT_METADATA:
         export_metadata_csv(metadata_fields, metadata_path)
+    _report(progress, "output", 1, 1)
     metadata = {f.field: f.value for f in metadata_fields if f.category in METADATA_GROUP_CATEGORIES.values()}
     metadata_issues = sum(
         1

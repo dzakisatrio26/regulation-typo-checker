@@ -131,7 +131,18 @@ ringkasan, baris CSV, dan PDF bertanda (base64). Tidak ada file yang disimpan.
 
 Alur halaman web (V2):
 
-1. Unggah PDF lalu klik **Periksa**.
+1. Unggah PDF lalu klik **Periksa**. Begitu file dipilih, browser memeriksa jenis dokumen
+   dengan PDF.js (sampel maksimal 30 halaman). Ada dua jenis halaman hasil scan yang dicari:
+   halaman gambar tanpa teks, dan halaman dengan teks OCR tak terlihat (pola JDIH, sama
+   dengan `is_ocr_text_layer`). Kalau ≥20% halaman hasil scan, muncul **konfirmasi**. Isinya:
+   hasil OCR jauh kurang akurat sehingga banyak temuan bisa salah, perkiraan waktu
+   pemeriksaan, dan pemberitahuan bahwa server tanpa OCR (Vercel) akan melewati halaman
+   gambar.
+   Selama pemeriksaan, **progress bar** menampilkan tahapnya: upload (persentase byte), lalu
+   per halaman dari server ("Membaca halaman 12 dari 40", "OCR halaman 3 dari 8", "Memeriksa
+   kata", "Menyusun PDF hasil"). Progress itu dikirim sebagai NDJSON (header `X-Progress: 1`,
+   lihat docstring `api/check.py`). Kalau platform menahan response sampai selesai, bar
+   memakai perkiraan dari jumlah halaman teks (±0,08 dtk) dan scan (±3,5 dtk).
 2. PDF hasil pemeriksaan langsung tampil sebagai **preview** (PDF.js 3.11.174 dari cdnjs),
    lengkap dengan highlight, kotak metadata, dan catatan margin. Halaman dirender saat
    di-scroll, jadi dokumen ratusan halaman tetap ringan. Toolbar berisi zoom (−, +, Lebar),

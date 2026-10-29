@@ -136,6 +136,29 @@
   .alert { border-radius: 8px; padding: 10px 14px; margin-top: 14px; font-size: .9rem; }
   .alert.error { background: var(--danger-bg); color: var(--danger-text); }
   .alert.warn { background: var(--warn-bg); color: var(--warn-text); }
+  .scan-note { margin-top: 6px; font-size: .85rem; color: var(--muted); }
+  .scan-note.warn { color: var(--warn-text); }
+
+  /* Progress pemeriksaan */
+  .progress { margin-top: 16px; }
+  .progress-head { display: flex; justify-content: space-between; gap: 12px; font-size: .88rem; margin-bottom: 6px; }
+  .progress-head span:last-child { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .progress-track { height: 8px; border-radius: 999px; background: var(--surface-2); overflow: hidden; border: 1px solid var(--border); }
+  .progress-fill { height: 100%; width: 0; background: var(--accent); border-radius: 999px; transition: width .3s ease-out; }
+  @media (prefers-reduced-motion: reduce) { .progress-fill { transition: none; } }
+
+  /* Dialog konfirmasi dokumen hasil scan */
+  dialog {
+    max-width: 520px; width: calc(100% - 32px); padding: 22px 22px 18px;
+    border: 1px solid var(--border); border-radius: 12px;
+    background: var(--surface); color: var(--text);
+    box-shadow: 0 16px 48px rgba(0, 0, 0, .25);
+  }
+  dialog::backdrop { background: rgba(15, 18, 24, .45); }
+  dialog h2 { font-size: 1.1rem; margin: 0 0 10px; }
+  dialog p { margin: 0 0 10px; font-size: .92rem; }
+  dialog ul { margin: 0 0 10px; padding-left: 20px; font-size: .92rem; }
+  .dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
 
   /* ---------- Workspace hasil ---------- */
   #app { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
@@ -304,10 +327,16 @@
       <strong>Pilih file PDF</strong> atau seret ke sini
       <small>Maksimal <span id="max-mb">3</span> MB. File hanya diproses, tidak disimpan di server.</small>
       <div class="file-name" id="file-name" hidden></div>
+      <div class="scan-note" id="scan-note" aria-live="polite" hidden></div>
     </label>
     <div class="actions">
       <button id="submit" disabled>Periksa</button>
       <span class="status" id="status" aria-live="polite"></span>
+    </div>
+    <div class="progress" id="progress" hidden>
+      <div class="progress-head"><span id="progress-label" aria-live="polite"></span><span id="progress-meta"></span></div>
+      <div class="progress-track" id="progress-bar" role="progressbar" aria-label="Kemajuan pemeriksaan"
+        aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="progress-fill" id="progress-fill"></div></div>
     </div>
     <div class="alert error" id="error" role="alert" hidden></div>
   </section>
@@ -374,6 +403,15 @@
 
 <div class="tooltip" id="tooltip" hidden></div>
 
+<dialog id="scan-dialog" aria-labelledby="scan-title">
+  <h2 id="scan-title">Dokumen hasil scan terdeteksi</h2>
+  <div id="scan-body"></div>
+  <div class="dialog-actions">
+    <button class="secondary" type="button" id="scan-cancel">Batal</button>
+    <button type="button" id="scan-continue">Tetap periksa</button>
+  </div>
+</dialog>
+
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script>
   const MAX_MB = 3; // samakan dengan TYPO_MAX_UPLOAD_MB di api/check.py
@@ -403,12 +441,27 @@
   const ZOOM_STEPS = [0.5, 0.67, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
   const MAX_RENDERED_PAGES = 24; // canvas di luar jangkauan dibuang supaya PDF panjang tetap ringan
   const SIDEBAR_KEY = "typo-checker.sidebar";
+  // Pemeriksaan jenis dokumen sebelum upload.
+  const SCAN_SAMPLE_PAGES = 30;      // PDF panjang: cukup sampel merata
+  const NATIVE_TEXT_MIN_CHARS = 20;  // sama dengan NATIVE_TEXT_THRESHOLD di detektor
+  const SCAN_WARN_SHARE = 0.2;       // konfirmasi kalau >= 20% halaman hasil scan
+  // Perkiraan waktu (uji lokal): halaman teks ±0,08 dtk, halaman scan ±3,5 dtk (OCR).
+  const SECONDS_PER_TEXT_PAGE = 0.08;
+  const SECONDS_PER_OCR_PAGE = 3.5;
+  const UPLOAD_SHARE = 6;            // persen progress bar untuk upload
 
   const $ = (id) => document.getElementById(id);
   const fileInput = $("file");
   const drop = $("drop");
   let selectedFile = null;
   let lastResult = null;
+  let scanCheck = Promise.resolve(null);
+  let serverConfig = { ocr_enabled: null };
+  if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER;
+  fetch("/api/check")
+    .then((response) => (response.ok ? response.json() : null))
+    .then((config) => { if (config) serverConfig = config; })
+    .catch(() => { /* server lama tanpa GET: anggap tidak diketahui */ });
   const objectUrls = [];
 
   // Status viewer
@@ -459,6 +512,159 @@
     $("file-name").textContent = `${file.name} (${(file.size / 1048576).toFixed(2)} MB)`;
     $("file-name").hidden = false;
     $("submit").disabled = false;
+    const note = $("scan-note");
+    note.className = "scan-note";
+    note.textContent = "Memeriksa jenis dokumen…";
+    note.hidden = !window.pdfjsLib;
+    scanCheck = inspectPdf(file).then((info) => {
+      if (selectedFile === file) describeScan(info);
+      return info;
+    }).catch(() => {
+      if (selectedFile === file) note.hidden = true;
+      return null;
+    });
+  }
+
+  // ---------------------------------------------------------------- jenis dokumen
+  // Di browser, sebelum upload: halaman tanpa teks (gambar hasil scan) dan
+  // halaman yang teksnya OCR tak terlihat (render mode 3, pola JDIH 2020+),
+  // sama dengan is_ocr_text_layer di detektor.
+  async function inspectPdf(file) {
+    if (!window.pdfjsLib) return null;
+    const data = new Uint8Array(await file.arrayBuffer());
+    const doc = await pdfjsLib.getDocument({ data }).promise;
+    try {
+      const total = doc.numPages;
+      const sample = [];
+      if (total <= SCAN_SAMPLE_PAGES) {
+        for (let number = 1; number <= total; number += 1) sample.push(number);
+      } else {
+        for (let i = 0; i < SCAN_SAMPLE_PAGES; i += 1) sample.push(1 + Math.round((i * (total - 1)) / (SCAN_SAMPLE_PAGES - 1)));
+      }
+      let image = 0;
+      let layer = 0;
+      for (const number of sample) {
+        const page = await doc.getPage(number);
+        const text = await page.getTextContent();
+        const chars = text.items.reduce((sum, item) => sum + (item.str || "").trim().length, 0);
+        if (chars < NATIVE_TEXT_MIN_CHARS) image += 1;
+        else if (await hasInvisibleText(page)) layer += 1;
+        page.cleanup();
+      }
+      return { total, sampled: sample.length, image, layer };
+    } finally {
+      doc.destroy();
+    }
+  }
+
+  async function hasInvisibleText(page) {
+    const ops = await page.getOperatorList();
+    const OPS = pdfjsLib.OPS;
+    const stack = [];
+    let mode = 0;
+    let visible = 0;
+    let hidden = 0;
+    for (let i = 0; i < ops.fnArray.length; i += 1) {
+      const fn = ops.fnArray[i];
+      if (fn === OPS.save) stack.push(mode);
+      else if (fn === OPS.restore) mode = stack.length ? stack.pop() : 0;
+      else if (fn === OPS.setTextRenderingMode) mode = ops.argsArray[i][0];
+      else if (fn === OPS.showText || fn === OPS.showSpacedText) {
+        const glyphs = (ops.argsArray[i][0] || []).filter((glyph) => glyph && typeof glyph === "object").length;
+        if (mode === 3 || mode === 7) hidden += glyphs;
+        else visible += glyphs;
+      }
+    }
+    return hidden + visible > 0 && hidden / (hidden + visible) >= 0.5;
+  }
+
+  function scanSummary(info) {
+    const scanned = info.image + info.layer;
+    const exact = info.sampled === info.total;
+    const estimate = (count) => (exact ? count : Math.round((count / info.sampled) * info.total));
+    return {
+      scanned,
+      share: scanned / info.sampled,
+      exact,
+      scannedPages: estimate(scanned),
+      imagePages: estimate(info.image),
+      layerPages: estimate(info.layer),
+      textPages: info.total - estimate(scanned),
+    };
+  }
+
+  function describeScan(info) {
+    const note = $("scan-note");
+    if (!info) {
+      note.hidden = true;
+      return;
+    }
+    const summary = scanSummary(info);
+    note.hidden = false;
+    if (!summary.scanned) {
+      note.className = "scan-note";
+      note.textContent = `PDF berteks asli, ${info.total} halaman.`;
+      return;
+    }
+    note.className = "scan-note warn";
+    note.textContent = `${summary.exact ? "" : "Sekitar "}${summary.scannedPages} dari ${info.total} halaman adalah hasil scan.`;
+  }
+
+  // Perkiraan detik pemeriksaan: dipakai untuk bobot progress dan saat server
+  // tidak mengirim progress bertahap (lihat _stream_check di api/check.py).
+  function estimateSeconds(info) {
+    if (!info) return 15;
+    const summary = scanSummary(info);
+    const ocrSeconds = serverConfig.ocr_enabled === false ? 0.05 : SECONDS_PER_OCR_PAGE;
+    return 2 + summary.textPages * SECONDS_PER_TEXT_PAGE + summary.scannedPages * ocrSeconds;
+  }
+
+  function confirmScanned(info) {
+    const summary = scanSummary(info);
+    const body = $("scan-body");
+    body.replaceChildren();
+    const lead = document.createElement("p");
+    lead.textContent = `${summary.exact ? "" : "Sekitar "}${summary.scannedPages} dari ${info.total} halaman `
+      + "dokumen ini adalah hasil scan:";
+    const list = document.createElement("ul");
+    if (summary.imagePages) list.append(Object.assign(document.createElement("li"), { textContent: `${summary.imagePages} halaman berupa gambar tanpa teks` }));
+    if (summary.layerPages) list.append(Object.assign(document.createElement("li"), { textContent: `${summary.layerPages} halaman berisi teks hasil OCR yang tidak terlihat` }));
+    const warning = document.createElement("p");
+    warning.textContent = "Teks dari halaman hasil scan dibaca dengan OCR, yang akurasinya jauh lebih rendah "
+      + "dibanding PDF berteks asli. Banyak temuan kemungkinan berasal dari salah baca OCR, bukan kesalahan "
+      + "dokumen, dan sebagian kesalahan asli bisa terlewat. Periksa ulang temuan di halaman tersebut.";
+    body.append(lead, list, warning);
+    const extra = document.createElement("p");
+    if (serverConfig.ocr_enabled === false && summary.imagePages) {
+      extra.textContent = "OCR tidak tersedia di server ini, sehingga halaman berupa gambar tanpa teks akan dilewati.";
+    } else {
+      extra.textContent = `Pemeriksaan juga lebih lama: perkiraan ±${formatDuration(estimateSeconds(info))}.`;
+    }
+    extra.className = "muted";
+    body.append(extra);
+
+    const dialog = $("scan-dialog");
+    return new Promise((resolve) => {
+      const finish = (answer) => {
+        dialog.close();
+        resolve(answer);
+      };
+      $("scan-continue").onclick = () => finish(true);
+      $("scan-cancel").onclick = () => finish(false);
+      dialog.oncancel = (event) => {
+        event.preventDefault();
+        finish(false);
+      };
+      dialog.showModal();
+      $("scan-cancel").focus();
+    });
+  }
+
+  function formatDuration(seconds) {
+    if (seconds < 60) return `${Math.max(1, Math.round(seconds))} dtk`;
+    const minutes = Math.floor(seconds / 60);
+    const rest = Math.round(seconds % 60);
+    return rest ? `${minutes} mnt ${rest} dtk` : `${minutes} mnt`;
   }
 
   function showError(message) {
@@ -479,38 +685,31 @@
 
   $("submit").addEventListener("click", async () => {
     if (!selectedFile) return;
+    const file = selectedFile;
     $("error").hidden = true;
     $("submit").disabled = true;
-    const started = Date.now();
-    const tick = () => {
-      const seconds = Math.round((Date.now() - started) / 1000);
-      $("status").innerHTML = `<span class="spinner"></span>Memproses… ${seconds} dtk`;
-    };
-    tick();
-    const timer = setInterval(tick, 1000);
     try {
-      const response = await fetch("/api/check", {
-        method: "POST",
-        headers: { "Content-Type": "application/pdf", "X-Filename": encodeURIComponent(selectedFile.name) },
-        body: selectedFile,
-      });
-      let payload;
-      try {
-        payload = await response.json();
-      } catch {
-        throw new Error(response.status === 413 || response.status === 504
-          ? `Server menolak/kehabisan waktu (HTTP ${response.status}). Coba file yang lebih kecil.`
-          : `Respons server tidak valid (HTTP ${response.status}).`);
+      $("status").innerHTML = '<span class="spinner"></span>Memeriksa jenis dokumen…';
+      const info = await scanCheck;
+      $("status").textContent = "";
+      if (info) {
+        const summary = scanSummary(info);
+        if (summary.scanned && summary.share >= SCAN_WARN_SHARE && !(await confirmScanned(info))) return;
       }
-      if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
-      lastResult = payload;
-      $("status").textContent = `Selesai dalam ${Math.round((Date.now() - started) / 1000)} dtk.`;
-      await showResult(payload);
+      const progress = startProgress(info);
+      try {
+        const result = await sendForCheck(file, progress);
+        progress.set(98, "Menyiapkan preview");
+        lastResult = result;
+        await showResult(result);
+        $("status").textContent = `Selesai dalam ${formatDuration(progress.elapsed())}.`;
+      } finally {
+        progress.stop();
+      }
     } catch (error) {
       $("status").textContent = "";
       showError(error.message || String(error));
     } finally {
-      clearInterval(timer);
       $("submit").disabled = false;
     }
   });
@@ -519,9 +718,148 @@
     closeViewer();
     $("app").hidden = true;
     $("upload-view").hidden = false;
-    $("status").textContent = "";
+    $("progress").hidden = true;
     document.title = "Typo Checker PDF";
   });
+
+  // ---------------------------------------------------------------- progress
+  // Upload diukur persis (XHR). Pemeriksaan memakai progress per halaman yang
+  // dikirim server (NDJSON); sampai baris pertama tiba, atau kalau platform
+  // menahan response hingga selesai, dipakai perkiraan dari jumlah halaman.
+  function startProgress(info) {
+    const summary = info ? scanSummary(info) : null;
+    const pages = info ? info.total : 10;
+    const ocrSeconds = serverConfig.ocr_enabled === false ? 0.05 : SECONDS_PER_OCR_PAGE;
+    const weights = {
+      load: 1,
+      extract: summary ? summary.textPages * 0.03 + summary.scannedPages * ocrSeconds : pages * 0.03,
+      classify: pages * SECONDS_PER_TEXT_PAGE,
+      output: 0.5 + pages * 0.02,
+    };
+    const stages = ["load", "extract", "classify", "output"];
+    const sum = stages.reduce((total, stage) => total + weights[stage], 0);
+    const start = {};
+    let cursor = UPLOAD_SHARE;
+    for (const stage of stages) {
+      start[stage] = cursor;
+      cursor += (weights[stage] / sum) * (96 - UPLOAD_SHARE);
+    }
+    const span = (stage) => (stages.indexOf(stage) + 1 < stages.length ? start[stages[stages.indexOf(stage) + 1]] : 96) - start[stage];
+
+    const began = Date.now();
+    let uploadDone = 0;
+    let realEvents = false;
+    let current = 0;
+    let label = "Mengunggah";
+    const estimate = estimateSeconds(info);
+    $("progress").hidden = false;
+    const render = () => {
+      if (uploadDone && !realEvents) {
+        const elapsed = (Date.now() - uploadDone) / 1000;
+        current = Math.max(current, UPLOAD_SHARE + (94 - UPLOAD_SHARE) * (1 - Math.exp(-elapsed / estimate)));
+      }
+      $("progress-fill").style.width = `${current}%`;
+      $("progress-bar").setAttribute("aria-valuenow", String(Math.round(current)));
+      $("progress-label").textContent = `${label}…`;
+      $("progress-meta").textContent = `${Math.round(current)}% · ${formatDuration((Date.now() - began) / 1000)}`;
+    };
+    const timer = setInterval(render, 500);
+    render();
+    return {
+      upload(fraction) {
+        current = Math.max(current, fraction * UPLOAD_SHARE);
+        label = fraction < 1 ? `Mengunggah ${Math.round(fraction * 100)}%` : "Memeriksa dokumen";
+        if (fraction >= 1 && !uploadDone) uploadDone = Date.now();
+        render();
+      },
+      event(message) {
+        realEvents = true;
+        const { stage, done, total, note } = message;
+        if (!(stage in start)) return;
+        const fraction = total ? Math.min(1, done / total) : 1;
+        current = Math.max(current, start[stage] + fraction * span(stage));
+        if (stage === "load") label = "Menyiapkan kamus";
+        else if (stage === "extract") {
+          label = note === "ocr"
+            ? `OCR halaman ${Math.min(done + 1, total)} dari ${total} (hasil scan, lebih lambat)`
+            : `Membaca halaman ${Math.max(done, 1)} dari ${total}`;
+        } else if (stage === "classify") label = `Memeriksa kata, halaman ${Math.min(done + 1, total)} dari ${total}`;
+        else label = "Menyusun PDF hasil dan laporan";
+        render();
+      },
+      set(percent, text) {
+        current = percent;
+        label = text;
+        realEvents = true;
+        render();
+      },
+      elapsed: () => (Date.now() - began) / 1000,
+      stop() {
+        clearInterval(timer);
+      },
+    };
+  }
+
+  function sendForCheck(file, progress) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", "/api/check");
+      xhr.setRequestHeader("Content-Type", "application/pdf");
+      xhr.setRequestHeader("X-Filename", encodeURIComponent(file.name));
+      xhr.setRequestHeader("X-Progress", "1");
+      let consumed = 0;
+      let result = null;
+      let streamError = null;
+      const isStream = () => (xhr.getResponseHeader("Content-Type") || "").includes("ndjson");
+      const consume = (final) => {
+        const text = xhr.responseText;
+        const end = final ? text.length : text.lastIndexOf("\n") + 1;
+        if (end <= consumed) return;
+        const chunk = text.slice(consumed, end);
+        consumed = end;
+        for (const line of chunk.split("\n")) {
+          if (!line.trim()) continue;
+          let message;
+          try {
+            message = JSON.parse(line);
+          } catch {
+            continue;
+          }
+          if (message.type === "progress") progress.event(message);
+          else if (message.type === "result") result = message;
+          else if (message.type === "error") streamError = message.error;
+        }
+      };
+      xhr.upload.onprogress = (event) => event.lengthComputable && progress.upload(event.loaded / event.total);
+      xhr.upload.onload = () => progress.upload(1);
+      xhr.onprogress = () => isStream() && consume(false);
+      xhr.onload = () => {
+        if (isStream()) {
+          consume(true);
+          if (result) {
+            delete result.type;
+            resolve(result);
+          } else {
+            reject(new Error(streamError || "Respons server terputus sebelum hasil selesai."));
+          }
+          return;
+        }
+        let payload;
+        try {
+          payload = JSON.parse(xhr.responseText);
+        } catch {
+          reject(new Error(xhr.status === 413 || xhr.status === 504
+            ? `Server menolak/kehabisan waktu (HTTP ${xhr.status}). Coba file yang lebih kecil.`
+            : `Respons server tidak valid (HTTP ${xhr.status}).`));
+          return;
+        }
+        if (xhr.status >= 400) reject(new Error(payload.error || `HTTP ${xhr.status}`));
+        else resolve(payload);
+      };
+      xhr.onerror = () => reject(new Error("Koneksi ke server terputus."));
+      xhr.send(file);
+    });
+  }
 
   // ---------------------------------------------------------------- hasil
   async function showResult(result) {
@@ -844,7 +1182,6 @@
     setZoomEnabled(true);
     status.innerHTML = '<span class="spinner"></span>Memuat preview…';
     status.hidden = false;
-    pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER;
     // PDF.js memindahkan buffer ke worker, jadi berikan salinan.
     viewer.doc = await pdfjsLib.getDocument({ data: pdfBytes.slice() }).promise;
     const container = $("pages");
