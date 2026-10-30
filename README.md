@@ -883,9 +883,11 @@ Indonesia, jumlah highlight tidak berubah (926).
 - Gold set (`eval/gold.csv`) belum dianotasi, jadi precision dan recall belum terukur.
   Angka di atas berupa jumlah kandidat dan hasil pemeriksaan manual.
 - Konteks kalimat baru mencakup pola dua kata (awalan/kata depan, kata ulang, kata ganda).
-  Kesalahan kata nyata (`pasar` untuk `pasal`) dan tata bahasa belum ditangani. Langkah
-  berikutnya adalah confusion set berjarak satu huruf yang dinilai dengan trigram korpus.
-  Model bahasa (IndoBERT) baru dipertimbangkan kalau n-gram tidak cukup.
+  Kesalahan kata nyata (`pasar` untuk `pasal`) dan tata bahasa belum ditangani di detektor.
+  Eksperimennya ada di [`eval/realword/`](eval/realword/README.md). Pada typo sintetis,
+  trigram korpus menangkap 72–80% dengan 0,15–0,44 alarm palsu per 1.000 kata. IndoBERT
+  (`indolem/indobert-base-uncased`) hanya menambah 3–7 poin recall, dengan biaya PyTorch
+  ±1,3 GB yang tidak muat di Vercel.
 - Kata depan serangkai (`diatas`, `didalam`) ditandai REVIEW sesuai PUEBI. Masalahnya,
   bentuk ini juga lazim di korpus (`didalam` di 294 dokumen), sehingga hasilnya bisa terasa
   ramai. Ambangnya diatur lewat konstanta `SPACING_PREPOSITION_*`.
