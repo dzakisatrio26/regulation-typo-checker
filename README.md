@@ -159,6 +159,46 @@ Alur halaman web (V2):
 4. Kalau PDF.js gagal dimuat (mis. tanpa internet), preview memakai viewer PDF bawaan
    browser, dan klik temuan membuka halamannya.
 
+**File di atas batas server** (3 MB di Vercel, atau `TYPO_MAX_UPLOAD_MB`). Dari 6.046 PDF
+UU/PP/Perpres di korpus, 269 (4,5%) melewati batas ini, dan hampir semuanya berupa scan
+(satu gambar per halaman plus teks OCR tersembunyi). Browser menanganinya dengan pdf-lib
+1.17.1 dari cdnjs:
+
+1. **Popup informasi** muncul sebelum apa pun dikirim. Isinya:
+   - file akan dikompres: gambar, logo, tanda tangan hasil scan, peta, dan aset visual lain
+     dihapus dari salinan yang dikirim ke server (disertai perkiraan ukurannya);
+   - teks di dalam gambar tidak diperiksa;
+   - halaman scan diperiksa dari teks OCR bawaannya (tanpa OCR ulang);
+   - preview dan unduhan tetap memakai dokumen asli.
+
+   Ada pilihan **Batal** / **Lanjutkan**, dan peringatan dokumen hasil scan digabung ke
+   dialog yang sama.
+2. **Salinan ringan.** Setiap stream gambar diganti placeholder 1×1, sementara teks (termasuk
+   OCR tak terlihat), struktur, dan ukuran halaman tidak berubah. Median ukurannya 0,6 MB, dan
+   86% dari file itu menjadi ≤2,5 MB. Tanpa OCR, gambar memang tidak dipakai detektor, sehingga
+   hasilnya **identik** dengan memeriksa file asli. Ini sudah diverifikasi pada PP 55/2022
+   (12 MB), UU 21/1997 (10 MB), dan Perpres 25/2021 (8,3 MB): temuan, metadata, jumlah
+   anotasi per halaman, dan ukuran halaman sama persis dengan CLI.
+3. **Anotasi dipindahkan ke PDF asli.** Highlight, kotak metadata, catatan margin, dan
+   pelebaran halaman dari PDF hasil server disalin kembali ke dokumen asli
+   (`PDFObjectCopier`). Preview dan **Unduh PDF** menampilkan gambar asli lengkap dengan
+   tandanya.
+4. **Split untuk dokumen raksasa.** Kalau salinan ringan masih melebihi ±83% batas server
+   (respons memuat PDF hasil dalam base64), atau lebih dari 300 halaman (batas durasi 60 dtk),
+   dokumen dibagi per rentang halaman. Hasilnya digabung dengan aturan berikut:
+   - nomor halaman diberi offset;
+   - nilai metadata diambil dari bagian pertama yang menemukannya, dan `MISSING` hanya kalau
+     field itu hilang di semua bagian;
+   - semua `MISMATCH` dipertahankan.
+
+   Dokumen hasil scan yang dibagi diperiksa **dua tahap**. Tahap 1 (`X-Mode: ocr-signatures`)
+   mengumpulkan pola salah baca OCR dari semua bagian, lalu tahap 2 memeriksa tiap bagian
+   dengan pola gabungan itu (`X-OCR-Confusions`). Hasil uji UU 6/2023 (81 MB, 1.127 halaman,
+   salinan ringan 9,2 MB, 6 bagian):
+   - selesai dalam 113 detik;
+   - highlight `OCR_REVIEW` 48, dibanding 406 tanpa tahap 1 dan 53 kalau dokumen diperiksa
+     utuh.
+
 Posisi kotak memakai koordinat yang sama dengan CSV (`x0..y1`, titik asal kiri-atas, satuan
 point). Pelebaran halaman untuk catatan margin hanya menggeser tepi kanan, sehingga
 koordinat tidak perlu dikonversi.
@@ -189,8 +229,15 @@ Alternatif lewat GitHub: push repo (pastikan `.venv/`, `input/`, `output/` tidak
 - **Tanpa OCR.** Binary Tesseract tidak tersedia, jadi halaman scan tanpa text layer dilewati
   (halaman web menampilkan peringatan dan jumlahnya). PDF scan yang sudah punya lapisan OCR tak
   terlihat (`ocr_layer`) tetap diperiksa.
-- **Maks 3 MB per PDF.** Vercel membatasi body request/response sekitar 4,5 MB, dan response
-  memuat PDF hasil dalam base64. Rata-rata PDF di `Peraturan_0911/UU` sekitar 0,74 MB.
+- **Maks 3 MB per request.** Vercel membatasi body request/response sekitar 4,5 MB, dan
+  response memuat PDF hasil dalam base64. Rata-rata PDF di `Peraturan_0911/UU` sekitar
+  0,74 MB. File yang lebih besar (sampai 100 MB, batas memori browser) dikirim sebagai salinan
+  ringan, dan kalau perlu dibagi (lihat di atas). Batasan mode ini:
+  - teks di dalam gambar tidak diperiksa;
+  - pada dokumen yang dibagi, cek konsistensi metadata lintas bagian tidak berjalan (mis. TLN
+    di halaman terakhir terpisah dari blok pengundangan di bagian lain);
+  - istilah asing ditandai sekali per bagian, bukan sekali per dokumen;
+  - dukungan kosakata dokumen (`UNVERIFIED`) dihitung per bagian.
 - **Durasi.** `maxDuration` diset 60 detik di `vercel.json`. Uji lokal tanpa OCR: UU 10/1994
   (133 halaman) selesai dalam ±4 detik, ditambah cold start beberapa detik untuk memuat
   dictionary. Naikkan nilainya jika paket Vercel Anda mengizinkan.

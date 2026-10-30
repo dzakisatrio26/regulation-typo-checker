@@ -465,7 +465,10 @@ def load_dictionary_with_categories(
         "common_df": {token: df for token, (df, _) in corpus_lexicon.items()},
         "preposition_pairs": _load_preposition_pairs(dictionary_dir / "corpus_bigrams.csv"),
     }
-    return words, list(words), categories
+    # dict_list diurutkan: urutan set berubah antar proses Python (hash acak), dan
+    # saran fuzzy yang skornya seri mengikuti urutan itu - hasil CLI dan web
+    # untuk PDF yang sama sempat berbeda ("pengembarlgan" -> pengembangan/pengembalian).
+    return words, sorted(words), categories
 
 
 def load_dictionary(kbbi_path: Path, legal_terms_path: Path):
@@ -1569,7 +1572,38 @@ def _ocr_explanation(token: str, targets: list, confusions: set) -> str:
     return ""
 
 
-def classify_ocr_candidates(candidates: list) -> None:
+def _ocr_candidates(candidates: list) -> list:
+    """Kandidat halaman OCR yang belum dipetakan ke kategori OCR_*."""
+    return [
+        c
+        for c in candidates
+        if c.source in OCR_SOURCES
+        and c.category in {"TYPO", "HISTORICAL_SPELLING", "SPACING", UNVERIFIED_CATEGORY}
+    ]
+
+
+def ocr_token_signatures(candidates: list) -> dict:
+    """
+    token OCR -> daftar operasi edit menuju saran dictionary, satu entri per
+    token unik. Dasar pola salah baca yang dipelajari per dokumen; dokumen yang
+    diperiksa per bagian (halaman web, file besar) menggabungkan hasil ini dari
+    semua bagian supaya polanya tetap dihitung untuk seluruh dokumen.
+    """
+    signatures = {}
+    for c in _ocr_candidates(candidates):
+        token = normalize_word(c.original_word)
+        if c.suggestion and token not in signatures:
+            signatures[token] = sorted(set(_ocr_edit_signatures(token, c.suggestion.replace(" ", ""))))
+    return signatures
+
+
+def learned_ocr_confusions(token_signatures: dict) -> set:
+    """Pola yang berulang di >= OCR_CONFUSION_MIN_TOKENS token unik."""
+    counts = Counter(sig for sigs in token_signatures.values() for sig in set(map(tuple, sigs)))
+    return {sig for sig, count in counts.items() if count >= OCR_CONFUSION_MIN_TOKENS}
+
+
+def classify_ocr_candidates(candidates: list, extra_confusions: Optional[set] = None) -> None:
     """
     Petakan kandidat dari halaman OCR ke kategori OCR_* (mutasi in-place).
     Kandidat OCR tidak pernah diklaim sebagai typo dokumen (status INFO):
@@ -1580,23 +1614,11 @@ def classify_ocr_candidates(candidates: list) -> None:
     - OCR_UNCERTAIN: tidak dijelaskan pola, confidence OCR rendah;
     - OCR_REVIEW: tidak dijelaskan pola dan confidence OCR tinggi - satu-satunya
       kelompok OCR yang masih mungkin typo asli dokumen, jadi tetap di-highlight.
+    extra_confusions: pola yang dipelajari dari seluruh dokumen ketika yang
+    diperiksa hanya satu bagian (learned_ocr_confusions atas gabungan bagian).
     """
-    ocr = [
-        c
-        for c in candidates
-        if c.source in OCR_SOURCES
-        and c.category in {"TYPO", "HISTORICAL_SPELLING", "SPACING", UNVERIFIED_CATEGORY}
-    ]
-    signature_counts = Counter()
-    seen_tokens = set()
-    for c in ocr:
-        token = normalize_word(c.original_word)
-        if c.suggestion and token not in seen_tokens:
-            seen_tokens.add(token)
-            signature_counts.update(set(_ocr_edit_signatures(token, c.suggestion.replace(" ", ""))))
-    confusions = STATIC_OCR_CONFUSIONS | {
-        sig for sig, count in signature_counts.items() if count >= OCR_CONFUSION_MIN_TOKENS
-    }
+    ocr = _ocr_candidates(candidates)
+    confusions = STATIC_OCR_CONFUSIONS | learned_ocr_confusions(ocr_token_signatures(ocr)) | set(extra_confusions or ())
 
     for c in ocr:
         token = normalize_word(c.original_word)
@@ -3038,6 +3060,7 @@ class DocumentAnalysis:
     encoding_fixes: dict
     historical_density: float = 0.0  # kata berejaan lama per 1.000 kata
     historical_document: bool = False  # ditulis dalam ejaan lama (bukan salinan EYD)
+    ocr_signatures: dict = None  # ocr_token_signatures sebelum pemetaan OCR_*
 
 
 def analyze_pdf(
@@ -3050,6 +3073,7 @@ def analyze_pdf(
     verbose: bool = False,
     ocr_enabled: bool = True,
     progress: Optional[Callable] = None,
+    ocr_confusions: Optional[set] = None,
 ) -> DocumentAnalysis:
     """
     Extract (native, fallback OCR per halaman) -> perbaikan encoding per
@@ -3156,7 +3180,8 @@ def analyze_pdf(
 
     _report(progress, "classify", len(pages), len(pages))
 
-    classify_ocr_candidates(all_candidates)
+    ocr_signatures = ocr_token_signatures(all_candidates)
+    classify_ocr_candidates(all_candidates, ocr_confusions)
     apply_frequency_downgrade(all_candidates, FREQUENCY_THRESHOLD)
     if historical_document:
         for c in all_candidates:
@@ -3176,7 +3201,7 @@ def analyze_pdf(
             seen_foreign.add(token)
     return DocumentAnalysis(
         all_candidates, metadata_fields, meta_candidates, pages, pages_skipped, year, historical_era, encoding_fixes,
-        density, historical_document,
+        density, historical_document, ocr_signatures,
     )
 
 
@@ -3190,13 +3215,16 @@ def process_pdf(
     verbose: bool = False,
     ocr_enabled: bool = True,
     progress: Optional[Callable] = None,
+    ocr_confusions: Optional[set] = None,
 ) -> dict:
     """
     Proses satu PDF end-to-end: analyze_pdf -> highlight -> save.
     Return ringkasan {"status": "ok", "candidates": int, ...}.
     """
     doc = fitz.open(pdf_path)
-    analysis = analyze_pdf(doc, pdf_path, dict_set, dict_list, stemmer, categories, verbose, ocr_enabled, progress)
+    analysis = analyze_pdf(
+        doc, pdf_path, dict_set, dict_list, stemmer, categories, verbose, ocr_enabled, progress, ocr_confusions
+    )
     _report(progress, "output", 0, 1)
     all_candidates = analysis.candidates
     metadata_fields = analysis.metadata_fields

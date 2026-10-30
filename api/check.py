@@ -19,6 +19,12 @@ baris) yang dikirim bertahap: {"type": "progress", "stage", "done", "total",
 {"type": "error", "error"}. Halaman web memakainya untuk progress bar. Tanpa
 header itu, response tetap satu objek JSON seperti di atas.
 
+Header tambahan untuk file besar yang diperiksa per bagian (halaman web):
+- X-Mode: ocr-signatures -> hanya analisis, response {"ocr_signatures": {token:
+  [[op, a, b], ...]}, "min_tokens"} tanpa PDF;
+- X-OCR-Confusions: JSON [[op, a, b], ...] -> pola salah baca OCR tingkat
+  dokumen yang dipakai bersama pola dari bagian itu sendiri.
+
 GET /api/check mengembalikan konfigurasi server: {"ocr_enabled", "max_upload_mb"}.
 
 Dipakai sebagai Vercel Python Function (class `handler`), atau dijalankan
@@ -93,10 +99,42 @@ def _safe_filename(raw: str) -> str:
     return name if name.lower().endswith(".pdf") else f"{name}.pdf"
 
 
-def check_pdf(filename: str, data: bytes, progress=None) -> dict:
+def ocr_signatures(filename: str, data: bytes, progress=None) -> dict:
+    """
+    Tahap 1 pemeriksaan per bagian (file besar di halaman web): analisis tanpa
+    menulis PDF, hanya mengembalikan operasi edit per token OCR. Halaman web
+    menggabungkannya dari semua bagian, menghitung pola salah baca tingkat
+    dokumen, lalu mengirimnya kembali lewat header X-OCR-Confusions.
+    """
+    if progress is not None:
+        progress("load", 0, 1, "")
+    dict_set, dict_list, categories, stemmer, ocr_enabled = _resources()
+    with tempfile.TemporaryDirectory() as tmp:
+        pdf_path = Path(tmp) / filename
+        pdf_path.write_bytes(data)
+        with td.fitz.open(pdf_path) as doc:
+            analysis = td.analyze_pdf(
+                doc, pdf_path, dict_set, dict_list, stemmer, categories, ocr_enabled=ocr_enabled, progress=progress
+            )
+    return {
+        "file": filename,
+        "ocr_signatures": analysis.ocr_signatures,
+        "min_tokens": td.OCR_CONFUSION_MIN_TOKENS,
+    }
+
+
+def _parse_confusions(raw: str):
+    """Header X-OCR-Confusions: JSON [[op, a, b?], ...] -> set tuple, atau None."""
+    if not raw:
+        return None
+    return {tuple(item) for item in json.loads(raw)}
+
+
+def check_pdf(filename: str, data: bytes, progress=None, ocr_confusions=None) -> dict:
     """
     Jalankan typo checker pada satu PDF (di folder sementara) dan kemas hasilnya.
-    progress(stage, done, total, note) diteruskan ke process_pdf.
+    progress(stage, done, total, note) diteruskan ke process_pdf. ocr_confusions:
+    pola salah baca OCR dari seluruh dokumen (lihat ocr_signatures).
     """
     if progress is not None:
         progress("load", 0, 1, "")
@@ -108,7 +146,8 @@ def check_pdf(filename: str, data: bytes, progress=None) -> dict:
         output_dir = tmp_dir / "output"
         output_dir.mkdir()
         summary = td.process_pdf(
-            pdf_path, output_dir, dict_set, dict_list, stemmer, categories, ocr_enabled=ocr_enabled, progress=progress
+            pdf_path, output_dir, dict_set, dict_list, stemmer, categories, ocr_enabled=ocr_enabled, progress=progress,
+            ocr_confusions=ocr_confusions,
         )
         stem = pdf_path.stem
         rows = td.pd.read_csv(output_dir / f"{stem}_typos.csv", encoding="utf-8-sig").fillna("")
@@ -150,10 +189,18 @@ class handler(BaseHTTPRequestHandler):
         if not data.startswith(b"%PDF-"):
             return self._send_json(400, {"error": "File bukan PDF."})
         filename = _safe_filename(unquote(self.headers.get("X-Filename", "dokumen.pdf")))
-        if self.headers.get("X-Progress") == "1":
-            return self._stream_check(filename, data)
         try:
-            result = check_pdf(filename, data)
+            confusions = _parse_confusions(self.headers.get("X-OCR-Confusions", ""))
+        except (ValueError, TypeError):
+            return self._send_json(400, {"error": "Header X-OCR-Confusions tidak valid."})
+        if self.headers.get("X-Mode") == "ocr-signatures":
+            job = lambda progress=None: ocr_signatures(filename, data, progress)
+        else:
+            job = lambda progress=None: check_pdf(filename, data, progress, confusions)
+        if self.headers.get("X-Progress") == "1":
+            return self._stream_check(job)
+        try:
+            result = job()
         except Exception as exc:
             return self._send_json(500, {"error": f"Gagal memproses PDF: {exc}"})
         self._send_json(200, result)
@@ -161,7 +208,7 @@ class handler(BaseHTTPRequestHandler):
     def do_GET(self):
         self._send_json(200, {"ocr_enabled": _ocr_available(), "max_upload_mb": MAX_UPLOAD_BYTES / 1024 / 1024})
 
-    def _stream_check(self, filename: str, data: bytes) -> None:
+    def _stream_check(self, job) -> None:
         """
         NDJSON bertahap: progress per halaman lalu hasil. Tanpa Content-Length
         (HTTP/1.0), body berakhir saat koneksi ditutup. Platform yang menahan
@@ -189,7 +236,7 @@ class handler(BaseHTTPRequestHandler):
             emit({"type": "progress", "stage": stage, "done": done, "total": total, "note": note})
 
         try:
-            result = check_pdf(filename, data, progress)
+            result = job(progress)
         except Exception as exc:
             emit({"type": "error", "error": f"Gagal memproses PDF: {exc}"})
             return
