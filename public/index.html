@@ -29,6 +29,7 @@
     --c-spacing: #ffb3d9;
     --c-encoding: #80e6e6;
     --c-ocr-review: #cc99e6;
+    --c-untranslated: #c4e88a;
     --c-hidden: #e3e5ea;
     --c-meta-identitas: #739900;
     --c-meta-penetapan: #a6661a;
@@ -438,6 +439,7 @@
     OCR_UNCERTAIN: ["OCR tidak yakin", "--c-hidden"],
     UNVERIFIED: ["Tidak terkonfirmasi", "--c-hidden"],
     PROPER_NAME: ["Nama diri", "--c-hidden"],
+    UNTRANSLATED: ["Belum diterjemahkan", "--c-untranslated"],
   };
   // Metadata ditandai kotak garis di PDF, jadi swatch-nya juga berbentuk kotak.
   const METADATA_INFO = {
@@ -980,7 +982,7 @@
       rows: [],
       summary_rows: [],
       metadata: [],
-      summary: { status: "ok", candidates: 0, high: 0, review: 0, categories: {}, pages_skipped: 0 },
+      summary: { status: "ok", candidates: 0, high: 0, review: 0, categories: {}, pages_skipped: 0, english_pages: 0 },
     };
     const patterns = new Map();
     const fields = new Map();
@@ -1012,13 +1014,15 @@
         }
       }
       const summary = result.summary;
-      for (const key of ["candidates", "high", "review", "pages_skipped"]) merged.summary[key] += summary[key] || 0;
+      for (const key of ["candidates", "high", "review", "pages_skipped", "english_pages"]) merged.summary[key] += summary[key] || 0;
       for (const [category, count] of Object.entries(summary.categories || {})) {
         merged.summary.categories[category] = (merged.summary.categories[category] || 0) + count;
       }
     }
     merged.summary_rows = [...patterns.values()];
     merged.metadata = [...fields.values(), ...mismatches];
+    const languages = new Set(results.map(({ result }) => result.summary.language || "id"));
+    merged.summary.language = languages.size === 1 ? [...languages][0] : "campuran";
     merged.summary.metadata_issues = merged.metadata.filter((field) => field.category === "METADATA_MISMATCH"
       || (field.category === "METADATA_MISSING" && field.status === "REVIEW")).length;
     return merged;
@@ -1290,7 +1294,11 @@
     add("REVIEW", review, "--c-review");
     add("Metadata", metaIssues, "--c-meta-missing");
     const pages = result.summary.pages_skipped ? `, ${result.summary.pages_skipped} halaman dilewati` : "";
-    $("doc-sub").textContent = `${shown.length} temuan ditandai${pages}`;
+    const language = {
+      en: "Bahasa Inggris",
+      campuran: `Bahasa Indonesia + Inggris (${result.summary.english_pages} hal.)`,
+    }[result.summary.language];
+    $("doc-sub").textContent = `${language ? `${language} · ` : ""}${shown.length} temuan ditandai${pages}`;
   }
 
   // ---------------------------------------------------------------- sidebar
@@ -1493,7 +1501,9 @@
     if (!metaItems.length) {
       const empty = document.createElement("li");
       empty.className = "empty";
-      empty.textContent = "Metadata tidak dideteksi untuk dokumen ini.";
+      empty.textContent = lastResult && lastResult.summary.language === "en"
+        ? "Deteksi metadata belum mendukung dokumen berbahasa Inggris."
+        : "Metadata tidak dideteksi untuk dokumen ini.";
       list.append(empty);
     }
   }

@@ -163,6 +163,7 @@ SPACING_COLOR = (1, 0.4, 0.7)  # merah muda - spasi/tanda hubung hilang
 ENCODING_COLOR = (0, 0.8, 0.8)  # cyan - karakter text layer rusak
 OCR_REVIEW_COLOR = (0.6, 0.2, 0.8)  # ungu - selisih OCR yang tidak dijelaskan pola salah baca
 OCR_ARTIFACT_COLOR = (0.8, 0.6, 1)  # ungu muda - kemungkinan besar salah baca OCR
+UNTRANSLATED_COLOR = (0.55, 0.85, 0.15)  # hijau limau - kata Indonesia di dokumen berbahasa Inggris
 OCR_UNCERTAIN_COLOR = (0.5, 0.5, 0.5)  # abu-abu - OCR confidence rendah
 INFO_COLOR = (0.6, 0.6, 0.6)  # abu-abu - kategori informatif lain
 # Metadata peraturan: 3 grup warna yang sengaja tidak mirip warna kategori kata.
@@ -180,6 +181,7 @@ CATEGORY_COLORS = {
     "OCR_REVIEW": OCR_REVIEW_COLOR,
     "OCR_ARTIFACT": OCR_ARTIFACT_COLOR,
     "OCR_UNCERTAIN": OCR_UNCERTAIN_COLOR,
+    "UNTRANSLATED": UNTRANSLATED_COLOR,
     "META_IDENTITAS": META_IDENTITAS_COLOR,
     "META_PENETAPAN": META_PENETAPAN_COLOR,
     "META_PENGUNDANGAN": META_PENGUNDANGAN_COLOR,
@@ -209,6 +211,27 @@ ENGLISH_FUNCTION_WORDS = {"the", "of", "and", "for", "in", "on", "to", "by", "wi
 # bahasa) hanya dicatat di CSV: menandai setiap katanya hanya menambah noise.
 ENGLISH_PASSAGE_WINDOW = 3
 ENGLISH_PASSAGE_MIN_WORDS = 3
+
+# Dokumen/halaman berbahasa Inggris (terjemahan UU di Peraturan_0911/TERJEMAHAN).
+# Halaman >= ENGLISH_PAGE_MIN_WORDS kata (>= 3 huruf) dianggap berbahasa Inggris
+# kalau >= ENGLISH_PAGE_RATIO katanya ada di english_words_full.txt dan lebih banyak
+# dari kata yang valid di dictionary Indonesia. Pada 1.007 halaman terjemahan rasio
+# Inggris >= 0,77 (median 1,00); pada 2.400 halaman dokumen Indonesia median 0,15,
+# dan hanya satu halaman lampiran berbahasa Inggris (Perpres 158/2014) yang lolos.
+ENGLISH_PAGE_MIN_WORDS = 40
+ENGLISH_PAGE_RATIO = 0.6
+UNTRANSLATED_CATEGORY = "UNTRANSLATED"
+# Awalan yang di bahasa Inggris lazim ditulis dengan tanda hubung ("non-communicable").
+ENGLISH_PREFIXES = {
+    "non", "sub", "anti", "post", "pre", "inter", "intra", "socio", "multi", "co", "self", "cross", "semi",
+    "ex", "agro", "bio", "eco", "geo", "trans", "counter", "pro", "micro", "macro", "mid", "cyber", "e", "re",
+    "un", "de", "over", "under", "well", "long", "short", "high", "low", "tele", "para", "neo", "pan",
+}
+_ENGLISH_SUFFIX_PATTERN = re.compile(r"(?:['’]s|['’]|\((?:e?s)?\)?)$")
+_ENGLISH_PART_SPLIT = re.compile(r"[-/]")
+# Kata yang wajar tertulis dua kali dalam kalimat Inggris ("had had", "that that").
+ENGLISH_LEGIT_REPEATS = {"had", "that"}
+_QUOTE_CHARS = "\"'‘’“”"
 
 # Nama diri (tempat, orang) yang tidak ada di KBBI: kandidat non-HIGH yang
 # ditulis berhuruf awal kapital dan dikenali sebagai nama dilaporkan
@@ -373,6 +396,17 @@ class KbbiStemmer:
         return self._cache[word]
 
 
+class _NoStemmer:
+    """Pengganti KbbiStemmer untuk kamus Inggris (SCOWL sudah memuat bentuk turunan)."""
+
+    @staticmethod
+    def stems(word: str) -> tuple:
+        return (word,)
+
+
+NO_STEMMER = _NoStemmer()
+
+
 def _load_word_file(path: Path) -> set:
     """Load one newline-delimited word list, treating missing optional files as empty."""
     if not path.exists():
@@ -459,6 +493,12 @@ def load_dictionary_with_categories(
         # SCOWL (build_english_words.py). Tidak digabung ke dictionary: hanya
         # dipakai untuk mengenali istilah asing.
         "english": _load_word_file(dictionary_dir / "english_words.txt"),
+        # Dokumen berbahasa Inggris: validitas kata (SCOWL <= 80 + nama diri), saran
+        # koreksi dari english_list (<= 50), istilah korpus terjemahan, dan istilah
+        # Indonesia yang lazim dipertahankan di terjemahan ("adat", "rupiah").
+        "english_full": _load_word_file(dictionary_dir / "english_words_full.txt"),
+        "english_corpus": _load_word_file(dictionary_dir / "english_corpus_terms.txt"),
+        "untranslated_ok": _load_word_file(dictionary_dir / "untranslated_terms.txt"),
         # Token nama wilayah administratif (build_wilayah.py), untuk PROPER_NAME.
         "wilayah": _load_word_file(dictionary_dir / "wilayah.txt"),
         "common": common_words(corpus_lexicon),
@@ -468,6 +508,8 @@ def load_dictionary_with_categories(
     # dict_list diurutkan: urutan set berubah antar proses Python (hash acak), dan
     # saran fuzzy yang skornya seri mengikuti urutan itu - hasil CLI dan web
     # untuk PDF yang sama sempat berbeda ("pengembarlgan" -> pengembangan/pengembalian).
+    # Daftar saran koreksi dokumen berbahasa Inggris, terurut dengan alasan yang sama.
+    categories["english_list"] = sorted(categories["english"])
     return words, sorted(words), categories
 
 
@@ -1465,6 +1507,177 @@ def classify_word(
     return result
 
 
+# =============================================================================
+# Dokumen berbahasa Inggris (terjemahan resmi UU)
+# =============================================================================
+def page_language(words: list, dict_set: set, stemmer, categories: dict) -> Optional[str]:
+    """
+    "en"/"id" untuk halaman dengan >= ENGLISH_PAGE_MIN_WORDS kata, None untuk
+    halaman pendek (bahasanya mengikuti mayoritas dokumen).
+    """
+    tokens = [normalize_word(item["text"]) for item in words]
+    tokens = [token for token in tokens if len(token) >= 3 and token.isalpha()]
+    if len(tokens) < ENGLISH_PAGE_MIN_WORDS or not categories.get("english_full"):
+        return None
+    english = sum(token in categories["english_full"] for token in tokens) / len(tokens)
+    indonesian = sum(_is_dictionary_valid(token, dict_set, stemmer) for token in tokens) / len(tokens)
+    return "en" if english >= ENGLISH_PAGE_RATIO and english > indonesian else "id"
+
+
+def _english_core(normalized: str) -> str:
+    """Buang posesif dan jamak dalam kurung: "government’s" -> government, "arbitrator(s" -> arbitrator."""
+    return _ENGLISH_SUFFIX_PATTERN.sub("", normalized)
+
+
+def _is_english_valid(normalized: str, categories: dict) -> bool:
+    """
+    Setiap bagian kata gabungan ("state/local", "socio-economic", "sub-specialist")
+    ada di kamus Inggris atau leksikon korpus terjemahan, atau berupa awalan
+    Inggris yang lazim ditulis dengan tanda hubung.
+    """
+    english = categories["english_full"]
+    corpus = categories["english_corpus"]
+    core = _english_core(normalized)
+    if core.replace("-", "") in english:  # "post-mortem" (postmortem)
+        return True
+    parts = [part for part in _ENGLISH_PART_SPLIT.split(core) if part]
+    return bool(parts) and all(
+        part in english or part in corpus or (part in ENGLISH_PREFIXES and index < len(parts) - 1)
+        for index, part in enumerate(map(_english_core, parts))
+    )
+
+
+def classify_word_en(
+    raw_word: str,
+    dict_set: set,
+    dict_list: list,
+    stemmer,
+    categories: dict,
+    words: Optional[list] = None,
+    word_index: int = 0,
+    **_,
+):
+    """
+    Cek satu kata di halaman berbahasa Inggris. dict_set/stemmer tetap dictionary
+    Indonesia: kata Indonesia di terjemahan bisa nama/istilah yang sah
+    ("Dewan Perwakilan Rakyat", "adat") atau sisa yang belum diterjemahkan
+    ("berdasarkan", "dengan"). Saran koreksi diambil dari categories["english_list"]
+    (SCOWL <= 50); dict_list tidak dipakai.
+    """
+    normalized = _english_core(normalize_word(raw_word))
+    if not normalized or _is_english_valid(normalized, categories):
+        return None
+    if _is_noise(normalized) or _ROMAN_NUMERAL_PATTERN.fullmatch(normalized):
+        return None
+    if normalized in categories["foreign"] or normalized in categories["technical"]:
+        return {"suggestion": "", "similarity": 100.0, "status": "INFO", "category": "FOREIGN_TERM",
+                "detail": "istilah asing yang terdaftar"}
+
+    capitalized = _is_capitalized(raw_word)
+    indonesian = (
+        _is_dictionary_valid(normalized, dict_set, stemmer)
+        or normalized in categories["corpus"]
+        or normalized in categories["wilayah"]
+    )
+    item = words[word_index] if words is not None else {}
+    if indonesian:
+        if capitalized:
+            return {"suggestion": "", "similarity": 100.0, "status": "INFO", "category": PROPER_NAME_CATEGORY,
+                    "detail": "nama/istilah bahasa Indonesia"}
+        # Istilah yang sengaja dipertahankan biasanya dikutip/dimiringkan ("tanah",
+        # "ulayat") atau istilah khusus yang jarang ("eigendom", "sukuk"). Sisa yang
+        # belum diterjemahkan adalah kata Indonesia umum ("dengan", "pembangunan").
+        quoted = raw_word[:1] in _QUOTE_CHARS or raw_word[-1:] in _QUOTE_CHARS
+        if (
+            quoted
+            or item.get("italic")
+            or normalized in categories["untranslated_ok"]
+            or normalized not in categories["common"]
+        ):
+            return {"suggestion": "", "similarity": 100.0, "status": "INFO", "category": "FOREIGN_TERM",
+                    "detail": "istilah bahasa Indonesia"}
+        return {"suggestion": "", "similarity": 100.0, "status": "REVIEW", "category": UNTRANSLATED_CATEGORY,
+                "detail": "kata bahasa Indonesia yang umum di teks berbahasa Inggris (belum diterjemahkan?)"}
+
+    if item.get("italic"):
+        return {"suggestion": "", "similarity": 100.0, "status": "INFO", "category": "FOREIGN_TERM",
+                "detail": "ditulis miring (istilah asing)"}
+
+    english = categories["english"]
+    transposed = _transposition_suggestion(normalized, english)
+    if transposed:
+        return {"suggestion": transposed, "similarity": fuzz.ratio(normalized, transposed), "status": "HIGH",
+                "category": "TYPO", "detail": "transposisi dua huruf bersebelahan"}
+
+    vocabulary = categories["document_vocabulary"]
+    if vocabulary is not None and not capitalized and normalized.isalpha():
+        # Kata dua huruf ("is", "in") juga dihitung: "istransferred" -> "is transferred".
+        split = _split_two_words(normalized, lambda part: part in vocabulary and part in english, min_part_length=2)
+        if split:
+            joined = " ".join(split)
+            return {"suggestion": joined, "similarity": fuzz.ratio(normalized, joined), "status": "REVIEW",
+                    "category": "SPACING", "detail": "spasi hilang"}
+
+    matches = process.extract(normalized, categories["english_list"], scorer=fuzz.ratio, limit=SUGGESTION_ALTERNATIVES)
+    if not matches or matches[0][1] < REVIEW_THRESHOLD:
+        # Kata kapital yang tidak mirip kata apa pun: nama diri ("Bacharuddin").
+        if capitalized:
+            return {"suggestion": "", "similarity": matches[0][1] if matches else 0.0, "status": "INFO",
+                    "category": PROPER_NAME_CATEGORY, "detail": "nama diri (tidak ada di kamus Inggris)"}
+        return None
+    suggestion, similarity, _ = matches[0]
+    alternatives = [match[0] for match in matches[1:] if match[1] >= REVIEW_THRESHOLD]
+    if similarity >= HIGH_THRESHOLD:
+        return {"suggestion": suggestion, "similarity": similarity, "status": "HIGH", "category": "TYPO",
+                "alternatives": "|".join(alternatives)}
+    if _is_acronym(raw_word):
+        return None
+    result = {"suggestion": suggestion, "similarity": similarity, "status": "REVIEW", "category": "TYPO",
+              "alternatives": "|".join(alternatives)}
+    attested = _attested_suggestion(normalized, [suggestion] + alternatives, categories)
+    # Kata kapital yang sarannya tidak dipakai di dokumen: nama diri ("Djohan").
+    if capitalized and not attested:
+        return {"suggestion": "", "similarity": similarity, "status": "INFO", "category": PROPER_NAME_CATEGORY,
+                "detail": f"nama diri; mirip kata '{suggestion}'"}
+    if attested:
+        if attested != suggestion:
+            result["alternatives"] = "|".join([suggestion] + [alt for alt in alternatives if alt != attested])
+            result["suggestion"] = attested
+            result["similarity"] = fuzz.ratio(normalized, attested)
+    elif attested == "":
+        result["status"] = "INFO"
+        result["category"] = UNVERIFIED_CATEGORY
+        result["detail"] = "saran tidak didukung kosakata dokumen (kemungkinan nama diri/istilah asing)"
+    return result
+
+
+def detect_repeated_words_en(words: list, page_number: int, filename: str) -> list:
+    """Kata yang tertulis dua kali di halaman berbahasa Inggris ("the the"), satu baris tanpa tanda baca."""
+    candidates = []
+    normalized = [normalize_word(item["text"]) for item in words]
+    for i in range(len(words) - 1):
+        first, second = normalized[i], normalized[i + 1]
+        raw_first, raw_second = words[i]["text"], words[i + 1]["text"]
+        same_line = (words[i]["block"], words[i]["line"]) == (words[i + 1]["block"], words[i + 1]["line"])
+        if (
+            first == second
+            and len(first) >= 2
+            and first.isalpha()
+            and first not in ENGLISH_LEGIT_REPEATS
+            and same_line
+            and raw_first[-1:].isalnum()
+            and raw_second[:1].isalnum()
+            and not _is_capitalized(raw_first)
+        ):
+            candidates.append(
+                _pair_candidate(
+                    words, i, page_number, filename, f"{raw_first} {raw_second}", first, "REVIEW", "TYPO",
+                    "kata yang sama tertulis dua kali",
+                )
+            )
+    return candidates
+
+
 def process_page(
     page: fitz.Page,
     page_number: int,
@@ -1476,6 +1689,7 @@ def process_page(
     categories: Optional[dict] = None,
     source: str = "native",
     historical_era: bool = False,
+    language: str = "id",
 ) -> list:
     """
     Proses satu halaman dari daftar kata yang sudah diekstrak (native atau OCR),
@@ -1485,6 +1699,10 @@ def process_page(
     """
     candidates = []
     for index, item in enumerate(words):
+        # Di teks Inggris, tanda hubung di akhir baris pada kata majemuk ("long-" +
+        # "term") memang bagian kata, jadi tidak dilaporkan sebagai pemenggalan.
+        if item.get("hyphenation") and language == "en":
+            continue
         if item.get("hyphenation"):
             suggestion = normalize_word(item["text"])
             candidates.append(
@@ -1508,7 +1726,8 @@ def process_page(
                 )
             )
             continue
-        result = classify_word(
+        classify = classify_word_en if language == "en" else classify_word
+        result = classify(
             item["text"],
             dict_set,
             dict_list,
@@ -3061,6 +3280,8 @@ class DocumentAnalysis:
     historical_density: float = 0.0  # kata berejaan lama per 1.000 kata
     historical_document: bool = False  # ditulis dalam ejaan lama (bukan salinan EYD)
     ocr_signatures: dict = None  # ocr_token_signatures sebelum pemetaan OCR_*
+    language: str = "id"  # "id", "en", atau "campuran" (halaman Inggris dan Indonesia)
+    english_pages: int = 0
 
 
 def analyze_pdf(
@@ -3125,22 +3346,42 @@ def analyze_pdf(
     all_candidates = apply_encoding_fixes(pages, encoding_fixes, pdf_path.name, dict_set, stemmer)
     if verbose and encoding_fixes:
         print(f"[ENCODING] {pdf_path.name}: " + ", ".join(f"'{ch}' -> '{r}'" for ch, r in encoding_fixes.items()))
-    density, token_count = historical_spelling_density(pages, dict_set, stemmer)
+    # Bahasa per halaman: terjemahan resmi UU berbahasa Inggris, atau lampiran
+    # naskah perjanjian. Halaman pendek mengikuti mayoritas dokumen.
+    languages = {page_number: page_language(words, dict_set, stemmer, categories) for page_number, words, _ in pages}
+    decided = [language for language in languages.values() if language]
+    majority = "en" if decided.count("en") * 2 > len(decided) else "id"
+    languages = {page_number: language or majority for page_number, language in languages.items()}
+    english_pages = sum(language == "en" for language in languages.values())
+    language = "id" if not english_pages else "en" if english_pages == len(languages) else "campuran"
+    english_dominant = english_pages * 2 > len(languages)
+    indonesian_pages = [page for page in pages if languages[page[0]] == "id"]
+
+    density, token_count = historical_spelling_density(indonesian_pages, dict_set, stemmer)
     historical_document = token_count >= HISTORICAL_DENSITY_MIN_TOKENS and density >= HISTORICAL_DENSITY_MIN
     historical_era = historical_document or (year is not None and year < HISTORICAL_ERA_END_YEAR)
 
     # Metadata dibaca dari kata yang encoding-nya sudah diperbaiki ("UNDANG-UNDANG")
     # tapi belum di-rejoin (bbox masih per kata). Kandidatnya sengaja terpisah dari
     # all_candidates: tidak ikut frequency downgrade maupun _typos.csv/_summary.csv.
-    metadata_fields = detect_metadata(pages) if DETECT_METADATA else []
+    # Pola metadata dokumen berbahasa Inggris ("LAW ... NUMBER 1 OF 1979") belum
+    # didukung, jadi dilewati supaya tidak menghasilkan MISSING palsu.
+    metadata_fields = detect_metadata(pages) if DETECT_METADATA and not english_dominant else []
     meta_candidates = metadata_candidates(metadata_fields, pdf_path.name, pages[0][0] if pages else 1)
 
-    # Pass 2: rejoin + klasifikasi per halaman.
+    # Pass 2: rejoin + klasifikasi per halaman. Halaman Inggris digabung memakai
+    # kamus Inggris ("deter-" + "mination").
+    english_full = categories.get("english_full") or set()
     pages = [
         (
             page_number,
             rejoin_split_words(
-                words, dict_set, stemmer, filename=pdf_path.name, page_number=page_number, verbose=verbose
+                words,
+                english_full if languages[page_number] == "en" else dict_set,
+                NO_STEMMER if languages[page_number] == "en" else stemmer,
+                filename=pdf_path.name,
+                page_number=page_number,
+                verbose=verbose,
             ),
             source,
         )
@@ -3157,8 +3398,13 @@ def analyze_pdf(
         # saran kandidat REVIEW di _attested_suggestion.
         "document_dictionary_words": sorted(document_vocabulary & dict_set),
     }
+    english_categories = {
+        **document_categories,
+        "document_dictionary_words": sorted(document_vocabulary & (categories.get("english") or set())),
+    }
     for done, (page_number, words, source) in enumerate(pages):
         _report(progress, "classify", done, len(pages))
+        english = languages[page_number] == "en"
         all_candidates.extend(
             process_page(
                 doc[page_number - 1],
@@ -3168,14 +3414,17 @@ def analyze_pdf(
                 dict_list,
                 stemmer,
                 words=words,
-                categories=document_categories,
+                categories=english_categories if english else document_categories,
                 source=source,
                 historical_era=historical_era,
+                language=languages[page_number],
             )
         )
         if source == "native":
             all_candidates.extend(
-                detect_context_spacing(words, page_number, pdf_path.name, dict_set, stemmer, document_categories)
+                detect_repeated_words_en(words, page_number, pdf_path.name)
+                if english
+                else detect_context_spacing(words, page_number, pdf_path.name, dict_set, stemmer, document_categories)
             )
 
     _report(progress, "classify", len(pages), len(pages))
@@ -3201,7 +3450,7 @@ def analyze_pdf(
             seen_foreign.add(token)
     return DocumentAnalysis(
         all_candidates, metadata_fields, meta_candidates, pages, pages_skipped, year, historical_era, encoding_fixes,
-        density, historical_document, ocr_signatures,
+        density, historical_document, ocr_signatures, language, english_pages,
     )
 
 
@@ -3270,6 +3519,8 @@ def process_pdf(
     if verbose:
         skip_note = f", {pages_skipped} halaman dilewati" if pages_skipped else ""
         era_note = f", tahun {year}" if year else ""
+        if analysis.language != "id":
+            era_note += f", bahasa {analysis.language} ({analysis.english_pages} halaman Inggris)"
         if analysis.historical_document:
             era_note += f", ejaan lama {analysis.historical_density:.0f}/1000 kata (HISTORICAL hanya CSV)"
         elif historical_era:
@@ -3301,6 +3552,8 @@ def process_pdf(
         "pages_skipped": pages_skipped,
         "metadata": metadata,
         "metadata_issues": metadata_issues,
+        "language": analysis.language,
+        "english_pages": analysis.english_pages,
     }
 
 

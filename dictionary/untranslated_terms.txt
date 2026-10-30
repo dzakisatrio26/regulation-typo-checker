@@ -1,0 +1,17 @@
+# Istilah bahasa Indonesia yang lazim dipertahankan (tidak diterjemahkan) di
+# terjemahan resmi UU berbahasa Inggris. Kata Indonesia umum lain di halaman
+# berbahasa Inggris dilaporkan UNTRANSLATED (kemungkinan belum diterjemahkan).
+# Satu kata per baris, huruf kecil.
+adat
+ulayat
+gotong
+royong
+rupiah
+desa
+nagari
+pancasila
+musyawarah
+mufakat
+syariah
+zakat
+wakaf

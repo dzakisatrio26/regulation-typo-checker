@@ -504,6 +504,62 @@ class KosakataV2Test(unittest.TestCase):
             self.assertEqual(self._spacing(*texts), [], texts)
 
 
+class EnglishTest(unittest.TestCase):
+    """Dokumen terjemahan berbahasa Inggris (Peraturan_0911/TERJEMAHAN)."""
+
+    @classmethod
+    def setUpClass(cls):
+        dictionary = ROOT / "dictionary"
+        cls.dict_set, cls.dict_list, cls.categories = td.load_dictionary_with_categories(
+            dictionary / "kbbi.csv", dictionary / "legal_terms.txt", dictionary
+        )
+        cls.stemmer = td.KbbiStemmer(cls.dict_set)
+
+    def classify(self, raw_word, *vocabulary, italic=False):
+        words = [_word(raw_word, italic=italic)]
+        vocab = {td.normalize_word(w) for w in vocabulary} | {td.normalize_word(raw_word)}
+        categories = {**self.categories, "document_vocabulary": vocab,
+                      "document_dictionary_words": sorted(vocab & self.categories["english"]),
+                      "document_token_counts": {w: 1 for w in vocab}}
+        return td.classify_word_en(raw_word, self.dict_set, self.dict_list, self.stemmer, categories, words, 0)
+
+    def test_bahasa_halaman(self):
+        english = [_word(w) for w in ("the government shall establish regulations concerning national health "
+                                      "services and the implementation thereof as referred to in article") .split() * 3]
+        indonesian = [_word(w) for w in ("pemerintah menetapkan peraturan mengenai pelayanan kesehatan nasional dan "
+                                         "pelaksanaannya sebagaimana dimaksud dalam pasal") .split() * 4]
+        self.assertEqual(td.page_language(english, self.dict_set, self.stemmer, self.categories), "en")
+        self.assertEqual(td.page_language(indonesian, self.dict_set, self.stemmer, self.categories), "id")
+        self.assertIsNone(td.page_language(english[:10], self.dict_set, self.stemmer, self.categories))
+
+    def test_kata_inggris_valid(self):  # istilah hukum, posesif, gabungan, istilah korpus terjemahan
+        for word in ("hereinafter", "arbitral", "cadastre", "government’s", "arbitrator(s)", "state/local",
+                     "socio-economic", "non-communicable", "post-mortem", "Staatsblad", "mutatis", "Jakarta"):
+            self.assertIsNone(self.classify(word), word)
+
+    def test_typo_inggris(self):  # uu-no-17-tahun-2023 "goverment", uu-no-4-tahun-2009 "adminstrations"
+        result = self.classify("goverment", "government")
+        self.assertEqual((result["category"], result["suggestion"]), ("TYPO", "government"))
+        self.assertEqual(self.classify("adminstrations")["status"], "HIGH")
+        self.assertEqual(self.classify("perfoming")["suggestion"], "performing")
+
+    def test_spasi_hilang_inggris(self):  # "apartmentsbetween", "istransferred"
+        self.assertEqual(self.classify("apartmentsbetween", "apartments", "between")["suggestion"], "apartments between")
+        self.assertEqual(self.classify("istransferred", "is", "transferred")["suggestion"], "is transferred")
+
+    def test_kata_indonesia_di_teks_inggris(self):
+        self.assertEqual(self.classify("Rakyat")["category"], td.PROPER_NAME_CATEGORY)
+        self.assertEqual(self.classify("dengan")["category"], td.UNTRANSLATED_CATEGORY)
+        # istilah yang sengaja dipertahankan: daftar, dikutip, miring, atau istilah langka
+        for word, italic in (("ulayat", False), ("“tanah”", False), ("rencana", True), ("eigendom", False)):
+            self.assertEqual(self.classify(word, italic=italic)["category"], "FOREIGN_TERM", word)
+
+    def test_kata_ganda_inggris(self):
+        words = [_word(t, word=i) for i, t in enumerate(("in", "the", "the", "event", "he", "had", "had"))]
+        found = td.detect_repeated_words_en(words, 1, "x.pdf")
+        self.assertEqual([c.original_word for c in found], ["the the"])
+
+
 def _page_from_lines(page_number, lines):
     """Halaman sintetis: satu baris teks per baris visual, kata berjarak normal."""
     words = []

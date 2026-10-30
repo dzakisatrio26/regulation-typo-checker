@@ -1,0 +1,8 @@
+# Leksikon korpus terjemahan Inggris: token tak dikenal SCOWL <= 80 dan dictionary Indonesia yang
+# muncul di >= 3 dari 22 terjemahan di TERJEMAHAN/ dan tidak berjarak satu huruf
+# dari kata Inggris yang umum di terjemahan. Dibuat oleh build_corpus_lexicon.py --english.
+grantor
+mutandis
+mutatis
+staatsblad
+xviii

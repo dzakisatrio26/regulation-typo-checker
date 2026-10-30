@@ -34,6 +34,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 CORPUS = Path(r"D:\STEALIEN\project verificator\Peraturan_0911")
 FOLDERS = ("UU", "PP", "PERPRES")
+ENGLISH_FOLDER = "TERJEMAHAN"
+ENGLISH_MIN_DOCS = 3
+ENGLISH_COMMON_DOCS = 5
 PREPOSITIONS = ("di", "ke")
 LEXICON_COLUMNS = ["token", "doc_freq", "total_freq", "first_year", "last_year", "years", "valid"]
 
@@ -100,10 +103,17 @@ def main():
     parser.add_argument(
         "--reselect", action="store_true", help="Jangan pindai korpus; hitung ulang kolom valid dan corpus_terms.txt"
     )
+    parser.add_argument(
+        "--english", action="store_true",
+        help="Bangun english_corpus_terms.txt dari terjemahan berbahasa Inggris (folder TERJEMAHAN)",
+    )
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
     if args.reselect:
         select(args.dictionary)
+        return
+    if args.english:
+        build_english(args.corpus / ENGLISH_FOLDER, args.dictionary)
         return
 
     excluded = set()
@@ -149,6 +159,47 @@ def main():
         writer.writerows((prep, word, df) for (prep, word), df in pair_freq.most_common() if df >= 2)
     print(f"{scanned} PDF dipindai; {len(lexicon_rows)} token di leksikon")
     select(args.dictionary)
+
+
+def build_english(folder: Path, dictionary: Path) -> None:
+    """
+    english_corpus_terms.txt: token yang tidak dikenal kamus Inggris (SCOWL <= 80)
+    maupun dictionary Indonesia, muncul di >= ENGLISH_MIN_DOCS terjemahan, dan
+    tidak berjarak satu huruf dari kata Inggris yang umum di terjemahan (dipakai
+    di >= ENGLISH_COMMON_DOCS dokumen) - typo berulang ("goverment") tidak ikut.
+    """
+    td, (dict_set, _, stemmer, categories) = _load()
+    files = sorted(folder.glob("*.pdf"))
+    doc_freq = Counter()
+    for path in files:
+        tokens = set()
+        with td.fitz.open(path) as doc:
+            for page in doc:
+                if len(page.get_text().strip()) < td.NATIVE_TEXT_THRESHOLD:
+                    continue
+                for item in td.extract_words(page):
+                    token = td._english_core(td.normalize_word(item["text"]))
+                    if len(token) >= td.MIN_WORD_LENGTH and token.isalpha():
+                        tokens.add(token)
+        doc_freq.update(tokens)
+    english = categories["english_full"]
+    common = {token for token, df in doc_freq.items() if df >= ENGLISH_COMMON_DOCS and token in english}
+    terms = sorted(
+        token
+        for token, df in doc_freq.items()
+        if df >= ENGLISH_MIN_DOCS
+        and token not in english
+        and not td._is_dictionary_valid(token, dict_set, stemmer)
+        and not td._near_common_word(token, {"common": common})
+    )
+    lines = [
+        f"# Leksikon korpus terjemahan Inggris: token tak dikenal SCOWL <= 80 dan dictionary Indonesia yang",
+        f"# muncul di >= {ENGLISH_MIN_DOCS} dari {len(files)} terjemahan di {folder.name}/ dan tidak berjarak satu huruf",
+        "# dari kata Inggris yang umum di terjemahan. Dibuat oleh build_corpus_lexicon.py --english.",
+        *terms,
+    ]
+    (dictionary / "english_corpus_terms.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"{len(files)} terjemahan; {len(terms)} term -> {dictionary / 'english_corpus_terms.txt'}: {', '.join(terms)}")
 
 
 def _write_lexicon(path: Path, header: str, rows: list) -> None:

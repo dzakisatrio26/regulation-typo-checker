@@ -827,6 +827,57 @@ PP 32/2023 yang sebelumnya tidak terbaca kini lengkap, dan `2O Agustus 2O25` ter
 8 detik per halaman saat 8 proses berjalan paralel). Fitur ini bisa dimatikan dengan `--keep-ocr-layer`. Di Vercel (tanpa Tesseract)
 text layer bawaan tetap dipakai.
 
+### 8. Dokumen berbahasa Inggris
+
+`Peraturan_0911/TERJEMAHAN` berisi 22 terjemahan resmi UU berbahasa Inggris. Bahasa ditentukan
+**per halaman**: halaman dengan ≥40 kata berlabel Inggris kalau ≥60% katanya ada di kamus
+Inggris dan proporsinya lebih besar daripada kata Indonesia. Halaman pendek mengikuti mayoritas
+dokumen. Pemisahannya tegas:
+- 1.007 halaman terjemahan semuanya lolos (rasio Inggris ≥0,77, median 1,00);
+- dari 2.400 halaman dokumen Indonesia di sampel eval, hanya satu yang lolos, dan itu memang
+  lampiran berbahasa Inggris (Perpres 158/2014).
+
+Ringkasan (`summary.language`) bernilai `id`, `en`, atau `campuran`, dan web menampilkannya
+di toolbar.
+
+Halaman berbahasa Inggris diperiksa dengan `classify_word_en`:
+- **Kamus.** Validitas memakai `english_words_full.txt` (SCOWL ≤80 termasuk kata kapital,
+  nama diri, dan singkatan; 282.651 kata, mencakup `hereinafter`, `arbitral`, `cadastre`,
+  `arrestee`). Saran koreksi diambil dari `english_words.txt` (≤50). Level 95 tidak dipakai
+  karena memuat typo seperti `adminstrations`.
+- **Bentuk yang dianggap valid:**
+  - posesif dan jamak dalam kurung: `government’s`, `arbitrator(s)`;
+  - gabungan dengan `/` atau `-`: `state/local`;
+  - awalan lazim: `non-`, `sub-`, `socio-`;
+  - bentuk gabung yang ada di kamus: `post-mortem`;
+  - istilah korpus terjemahan (`english_corpus_terms.txt`, `build_corpus_lexicon.py --english`):
+    `staatsblad`, `mutatis mutandis`, `grantor`.
+- **Kata bahasa Indonesia:**
+  - huruf kapital → `PROPER_NAME` (CSV), misalnya *Dewan Perwakilan Rakyat*;
+  - dikutip, dimiringkan, ada di `untranslated_terms.txt` (`adat`, `ulayat`, `rupiah`), atau
+    jarang di korpus (`eigendom`, `sukuk`) → `FOREIGN_TERM` informatif;
+  - kata Indonesia **umum** berhuruf kecil → kategori baru **`UNTRANSLATED`** (REVIEW, hijau
+    limau), kemungkinan belum diterjemahkan.
+- **Typo, spasi hilang, kata ganda:**
+  - transposisi dan fuzzy, dengan aturan UNVERIFIED yang sama seperti bahasa Indonesia;
+  - spasi hilang dengan bagian minimal dua huruf (`istransferred` → *is transferred*);
+  - kata ganda (`the the`); `had had` dan `that that` tidak ditandai.
+- **Yang dilewati:**
+  - pemenggalan akhir baris pada kata majemuk tidak dilaporkan, karena di bahasa Inggris
+    tanda hubung itu bagian kata;
+  - aturan khusus Indonesia (awalan di-/ke-, ejaan lama) tidak berjalan;
+  - metadata dilewati untuk dokumen yang dominan Inggris (belum didukung).
+
+Hasil pada 22 terjemahan: **43 TYPO** dan **13 SPACING**, kebanyakan kesalahan asli:
+- salah eja: `goverment`, `repeteadly`, `perfoming`, `preceeding`, `posseses`, `resepective`,
+  `unautrorized`, `adminstrations`, `medicial`, `entitites`;
+- kata ganda: `the the`, `of of`, `for for`;
+- spasi hilang: `apartmentsbetween`, `derivingfrom`, `maynot`, `istransferred`.
+
+Sisanya varian ejaan atau istilah teknis yang masih layak dicek (`aircrafts`, `immoveable`,
+`metabolomic`). Hanya satu kata yang ditandai `UNTRANSLATED` (`aktiva`). Pada 142 dokumen
+Indonesia, jumlah highlight tidak berubah (926).
+
 ## Batasan V2
 
 - Gold set (`eval/gold.csv`) belum dianotasi, jadi precision dan recall belum terukur.

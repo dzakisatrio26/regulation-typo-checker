@@ -1,6 +1,7 @@
-# Wordlist bahasa Inggris dari SCOWL 2020.12.07, level <= 50, varian US + GB.
+# Wordlist bahasa Inggris dari SCOWL 2020.12.07: kata huruf kecil level <= 50, varian US + GB.
 # Copyright 2000-2018 by Kevin Atkinson; lisensi: dictionary/LICENSE-SCOWL.txt.
-# Sumber: english-words.10, english-words.20, english-words.35, english-words.40, english-words.50, american-words.10, american-words.20, american-words.35, american-words.40, american-words.50, british-words.10, british-words.20, british-words.35, british-words.40, british-words.50. Dibuat oleh build_english_words.py.
+# Sumber: 15 file final/ (american-words, british-words, english-words).
+# Dibuat oleh build_english_words.py.
 a
 aardvark
 aardvarks
