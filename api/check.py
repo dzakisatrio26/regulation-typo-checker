@@ -253,18 +253,22 @@ class handler(BaseHTTPRequestHandler):
 
 
 class LocalHandler(handler):
-    """Server uji lokal: GET / -> public/index.html, POST /api/check -> typo checker."""
+    """Server uji lokal: GET / -> public/index.html (+ release-notes.md), POST /api/check -> typo checker."""
 
     def do_GET(self):
         path = urlparse(self.path).path
         if path == "/api/check":
             return super().do_GET()
-        if path not in ("/", "/index.html"):
+        # File statis di public/ (Vercel menyajikannya otomatis).
+        static = {"/": "index.html", "/index.html": "index.html", "/release-notes.md": "release-notes.md"}
+        if path not in static:
             self.send_error(404)
             return
-        body = (ROOT / "public" / "index.html").read_bytes()
+        body = (ROOT / "public" / static[path]).read_bytes()
+        content_type = "text/markdown" if path.endswith(".md") else "text/html"
         self.send_response(200)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Type", f"{content_type}; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)

@@ -149,6 +149,52 @@
   @media (prefers-reduced-motion: reduce) { .progress-fill { transition: none; } }
 
   /* Dialog konfirmasi dokumen hasil scan */
+  /* Catatan rilis */
+  .upload-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+  .version-tag {
+    display: inline-block; margin-left: 8px; padding: 1px 8px; border-radius: 999px; vertical-align: 4px;
+    font-size: .75rem; font-weight: 600; color: var(--accent); background: var(--accent-soft);
+  }
+  .notes-btn { position: relative; }
+  .new-dot {
+    position: absolute; top: -3px; right: -3px; width: 10px; height: 10px; border-radius: 50%;
+    background: #e5484d; border: 2px solid var(--surface);
+  }
+  #notes-dialog {
+    max-width: 760px; height: min(88vh, 900px); padding: 0;
+    display: none; flex-direction: column;
+  }
+  #notes-dialog[open] { display: flex; }
+  .notes-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 16px 20px 10px; border-bottom: 1px solid var(--border);
+  }
+  .notes-head h2 { margin: 0; }
+  .notes-controls { display: flex; align-items: center; gap: 8px; font-size: .85rem; color: var(--muted); }
+  .notes-controls select {
+    font: inherit; color: var(--text); background: var(--surface-2);
+    border: 1px solid var(--border); border-radius: 6px; padding: 4px 6px;
+  }
+  .notes-nav { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 20px; border-bottom: 1px solid var(--border); }
+  .notes-nav button {
+    border: 1px solid var(--border); background: var(--surface); color: var(--text);
+    border-radius: 999px; padding: 2px 10px; font-size: .8rem; font-weight: 500;
+  }
+  .notes-body { flex: 1; overflow-y: auto; padding: 4px 20px 24px; }
+  .release { padding: 16px 0; border-bottom: 1px solid var(--border); }
+  .release:last-child { border-bottom: 0; }
+  .release-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
+  .release-head h3 { margin: 0; font-size: 1.05rem; }
+  .release-head time { color: var(--muted); font-size: .85rem; }
+  .release-title { margin: 2px 0 8px; font-weight: 600; }
+  .release h4 { margin: 12px 0 4px; font-size: .88rem; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
+  .release p, .release li { font-size: .92rem; }
+  .release p { margin: 0 0 8px; }
+  .release ul { margin: 0 0 6px; padding-left: 20px; }
+  .release code { font-size: .85em; background: var(--surface-2); border-radius: 4px; padding: 0 4px; }
+  .badge.latest { background: var(--accent-soft); color: var(--accent); }
+  .badge.unread { background: #fde8e8; color: #b42318; }
+
   dialog {
     max-width: 520px; width: calc(100% - 32px); padding: 22px 22px 18px;
     border: 1px solid var(--border); border-radius: 12px;
@@ -320,7 +366,10 @@
 <body>
 
 <div id="upload-view">
-  <h1>Typo Checker PDF</h1>
+  <div class="upload-head">
+    <h1>Typo Checker PDF<span class="version-tag" id="app-version" hidden></span></h1>
+    <button class="secondary notes-btn" type="button" data-notes hidden>Catatan rilis<span class="new-dot" hidden></span></button>
+  </div>
   <p class="lead">Unggah dokumen peraturan (PDF) untuk menandai kandidat typo dan metadata peraturan (judul,
     penetapan, pengundangan, LN/TLN). Hasilnya langsung ditampilkan sebagai preview, lengkap dengan daftar temuan
     yang bisa diklik.</p>
@@ -375,6 +424,10 @@
         <a id="dl-metadata" download>Metadata peraturan (_metadata.csv)</a>
       </div>
     </details>
+    <button class="icon-btn notes-btn" type="button" data-notes title="Catatan rilis" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 13h7M9 17h5"/></svg>
+      <span class="btn-label">Catatan rilis</span><span class="new-dot" hidden></span>
+    </button>
     <button class="secondary" id="new-file" title="Periksa file lain">File lain</button>
   </header>
 
@@ -407,6 +460,22 @@
 </div>
 
 <div class="tooltip" id="tooltip" hidden></div>
+
+<dialog id="notes-dialog" aria-labelledby="notes-title">
+  <div class="notes-head">
+    <h2 id="notes-title">Catatan rilis</h2>
+    <div class="notes-controls">
+      <label for="notes-order">Urutan</label>
+      <select id="notes-order">
+        <option value="newest">Terbaru dulu</option>
+        <option value="oldest">Terlama dulu</option>
+      </select>
+      <button class="icon-btn" type="button" id="notes-close" aria-label="Tutup">✕</button>
+    </div>
+  </div>
+  <nav class="notes-nav" id="notes-nav" aria-label="Versi"></nav>
+  <div class="notes-body" id="notes-body"></div>
+</dialog>
 
 <dialog id="scan-dialog" aria-labelledby="scan-title">
   <h2 id="scan-title">Dokumen hasil scan terdeteksi</h2>
@@ -1501,9 +1570,7 @@
     if (!metaItems.length) {
       const empty = document.createElement("li");
       empty.className = "empty";
-      empty.textContent = lastResult && lastResult.summary.language === "en"
-        ? "Deteksi metadata belum mendukung dokumen berbahasa Inggris."
-        : "Metadata tidak dideteksi untuk dokumen ini.";
+      empty.textContent = "Metadata tidak dideteksi untuk dokumen ini.";
       list.append(empty);
     }
   }
@@ -1781,6 +1848,161 @@
   document.addEventListener("click", (event) => {
     const menu = $("csv-menu");
     if (menu.open && !menu.contains(event.target)) menu.open = false;
+  });
+
+  // ---------------------------------------------------------------- catatan rilis
+  // Sumber: public/release-notes.md (satu-satunya tempat menulis catatan rilis).
+  // Format per versi: "## V2.4 | 2 November 2026 | Judul", paragraf ringkasan,
+  // "### Baru/Perbaikan/...", butir "- " (sub-butir diindentasi 2 spasi).
+  const NOTES_SEEN_KEY = "typo-checker.notes-seen";
+  const NOTES_ORDER_KEY = "typo-checker.notes-order";
+  let releases = [];  // terbaru dulu, sesuai urutan file
+  let notesUnread = new Set();  // versi yang belum dibaca saat dialog dibuka
+
+  function escapeHtml(text) {
+    return text.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]);
+  }
+
+  function inlineMarkdown(text) {
+    return escapeHtml(text)
+      .replace(/`([^`]+)`/g, "<code>$1</code>")
+      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+      .replace(/\*([^*]+)\*/g, "<em>$1</em>");
+  }
+
+  function renderNotesBody(lines) {
+    let html = "";
+    let paragraph = [];
+    let depth = 0;  // tingkat <ul> yang sedang terbuka
+    const flush = () => {
+      if (paragraph.length) html += `<p>${inlineMarkdown(paragraph.join(" "))}</p>`;
+      paragraph = [];
+    };
+    const closeLists = (target) => {
+      while (depth > target) {
+        html += "</li></ul>";
+        depth -= 1;
+      }
+    };
+    for (const line of lines) {
+      const bullet = line.match(/^(\s*)- (.*)$/);
+      if (bullet) {
+        flush();
+        const level = Math.floor(bullet[1].length / 2) + 1;
+        if (level > depth) {
+          while (depth < level) {
+            html += "<ul><li>";
+            depth += 1;
+          }
+        } else {
+          closeLists(level);
+          html += "</li><li>";
+        }
+        html += inlineMarkdown(bullet[2]);
+      } else if (/^###\s+/.test(line)) {
+        flush();
+        closeLists(0);
+        html += `<h4>${inlineMarkdown(line.replace(/^###\s+/, ""))}</h4>`;
+      } else if (!line.trim()) {
+        flush();
+      } else if (depth && /^\s+\S/.test(line)) {
+        html += ` ${inlineMarkdown(line.trim())}`;  // lanjutan butir
+      } else {
+        closeLists(0);
+        paragraph.push(line.trim());
+      }
+    }
+    flush();
+    closeLists(0);
+    return html;
+  }
+
+  function parseReleaseNotes(markdown) {
+    const text = markdown.replace(/<!--[\s\S]*?-->/g, "").replace(/\r\n/g, "\n");
+    return text.split(/^## /m).slice(1).map((chunk) => {
+      const [head, ...body] = chunk.split("\n");
+      const [version, date = "", title = ""] = head.split("|").map((part) => part.trim());
+      return { version, date, title, html: renderNotesBody(body) };
+    }).filter((release) => release.version);
+  }
+
+  function unreadVersions() {
+    const seen = storageGet(NOTES_SEEN_KEY);
+    if (!seen) return new Set(releases.slice(0, 1).map((release) => release.version));
+    const index = releases.findIndex((release) => release.version === seen);
+    return new Set(releases.slice(0, index === -1 ? releases.length : index).map((release) => release.version));
+  }
+
+  function renderReleaseNotes() {
+    const unread = notesUnread;
+    const order = $("notes-order").value;
+    const list = order === "oldest" ? [...releases].reverse() : releases;
+    const body = $("notes-body");
+    const nav = $("notes-nav");
+    body.replaceChildren();
+    nav.replaceChildren();
+    for (const release of list) {
+      const id = `release-${release.version.replace(/[^\w]+/g, "-")}`;
+      const article = document.createElement("article");
+      article.className = "release";
+      article.id = id;
+      const badges = [
+        release === releases[0] ? '<span class="badge latest">Terbaru</span>' : "",
+        unread.has(release.version) ? '<span class="badge unread">Baru untuk Anda</span>' : "",
+      ].join("");
+      article.innerHTML = `<div class="release-head"><h3>${escapeHtml(release.version)}</h3>`
+        + `<time>${escapeHtml(release.date)}</time>${badges}</div>`
+        + `<p class="release-title">${inlineMarkdown(release.title)}</p>${release.html}`;
+      body.append(article);
+      const jump = document.createElement("button");
+      jump.type = "button";
+      jump.textContent = release.version;
+      jump.addEventListener("click", () => article.scrollIntoView({ block: "start", behavior: "smooth" }));
+      nav.append(jump);
+    }
+    body.scrollTop = 0;
+  }
+
+  function updateNotesIndicators() {
+    const hasUnread = unreadVersions().size > 0;
+    document.querySelectorAll("[data-notes] .new-dot").forEach((dot) => { dot.hidden = !hasUnread; });
+    document.querySelectorAll("[data-notes]").forEach((button) => {
+      button.title = hasUnread ? "Catatan rilis (ada versi baru)" : "Catatan rilis";
+    });
+  }
+
+  function openReleaseNotes() {
+    // Tanda "baru" ditampilkan selama dialog terbuka, lalu versi dianggap sudah dibaca.
+    notesUnread = unreadVersions();
+    renderReleaseNotes();
+    $("notes-dialog").showModal();
+    storageSet(NOTES_SEEN_KEY, releases[0].version);
+    updateNotesIndicators();
+  }
+
+  fetch("release-notes.md", { cache: "no-cache" })
+    .then((response) => (response.ok ? response.text() : Promise.reject(new Error(String(response.status)))))
+    .then((markdown) => {
+      releases = parseReleaseNotes(markdown);
+      if (!releases.length) return;
+      $("app-version").textContent = releases[0].version;
+      $("app-version").hidden = false;
+      $("notes-order").value = storageGet(NOTES_ORDER_KEY) === "oldest" ? "oldest" : "newest";
+      document.querySelectorAll("[data-notes]").forEach((button) => {
+        button.hidden = false;
+        button.addEventListener("click", openReleaseNotes);
+      });
+      updateNotesIndicators();
+    })
+    .catch(() => { /* catatan rilis opsional: tombol tetap tersembunyi */ });
+
+  $("notes-order").addEventListener("change", () => {
+    storageSet(NOTES_ORDER_KEY, $("notes-order").value);
+    renderReleaseNotes();
+  });
+  $("notes-close").addEventListener("click", () => $("notes-dialog").close());
+  $("notes-dialog").addEventListener("click", (event) => {
+    if (event.target === $("notes-dialog")) $("notes-dialog").close();  // klik di luar kotak dialog
   });
 
   // ---------------------------------------------------------------- unduhan

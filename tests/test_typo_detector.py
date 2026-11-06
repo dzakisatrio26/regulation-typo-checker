@@ -581,6 +581,123 @@ _TITLE_LINES = [
 ]
 
 
+_EN_TITLE_LINES = [
+    "- 1 -",
+    "LAW OF THE REPUBLIC OF INDONESIA",
+    "NUMBER 1 OF 2004",
+    "ON",
+    "STATE TREASURY",
+    "BY THE BLESSINGS OF ALMIGHTY GOD",
+    "PRESIDENT OF THE REPUBLIC OF INDONESIA,",
+    "Considering : that the State Gazette Number 448 of 1925 is declared ineffective;",
+]
+_EN_SIGNATURE_LINES = [
+    "Enacted in Jakarta",
+    "on 14 January 2004",
+    "PRESIDENT OF THE REPUBLIC OF INDONESIA,",
+    "signed",
+    "MEGAWATI SOEKARNO PUTRI",
+    "Promulgated in Jakarta",
+    "on 14 January 2004",
+    "STATE SECRETARY OF THE REPUBLIC OF INDONESIA,",
+    "signed",
+    "BAMBANG KESOWO",
+    "STATE GAZETTE OF THE REPUBLIC OF INDONESIA NUMBER 5 OF 2004",
+]
+
+
+class MetadataEnglishTest(unittest.TestCase):
+    """Terjemahan resmi berbahasa Inggris (Peraturan_0911/TERJEMAHAN)."""
+
+    def detect(self, *pages, filename="", source="native"):
+        pages = [(number, _page_from_lines(number, lines)[1], source) for number, lines in enumerate(pages, 1)]
+        fields = td.detect_metadata_en(pages, filename)
+        return {f.field: f for f in fields if f.field != "mismatch"}, [f for f in fields if f.field == "mismatch"]
+
+    def test_judul_dan_tanda_tangan(self):  # uu-no-1-tahun-2004
+        fields, issues = self.detect(_EN_TITLE_LINES, _EN_SIGNATURE_LINES, ["SUPPLEMENT TO THE STATE GAZETTE OF THE REPUBLIC OF INDONESIA", "NUMBER 4355"])
+        expected = {
+            "jenis": "LAW OF THE REPUBLIC OF INDONESIA", "nomor": "1", "tahun": "2004", "tentang": "STATE TREASURY",
+            "tempat_penetapan": "Jakarta", "tanggal_penetapan": "14 January 2004",
+            "pejabat_penetapan": "PRESIDENT OF THE REPUBLIC OF INDONESIA / MEGAWATI SOEKARNO PUTRI",
+            "pejabat_pengundangan": "STATE SECRETARY OF THE REPUBLIC OF INDONESIA / BAMBANG KESOWO",
+            "nomor_ln": "5", "nomor_tln": "4355",
+        }
+        for key, value in expected.items():
+            self.assertEqual(fields[key].value, value, key)
+        self.assertEqual(fields["jenis"].normalized, "UU")
+        self.assertEqual(fields["tanggal_penetapan"].normalized, "2004-01-14")
+        self.assertEqual(fields["tahun_pengundangan"].value, "2004")
+        self.assertEqual(issues, [])
+
+    def test_variasi_baris_ln(self):  # uu-no-16-tahun-2025, uu-no-4-tahun-2011
+        for line, nomor, tahun in (
+            ("STATE GAZETTE OF THE REPUBLIC OF INDONESIA YEAR 2004 NUMBER 162", "162", "2004"),
+            ("STATE GAZETTE OF THE REPUBLIC OF INDONESIA OF 2004 NUMBER 49", "49", "2004"),
+        ):
+            fields, _ = self.detect(_EN_TITLE_LINES, _EN_SIGNATURE_LINES[:-1] + [line])
+            self.assertEqual((fields["nomor_ln"].value, fields["tahun_pengundangan"].value), (nomor, tahun), line)
+
+    def test_sitasi_batang_tubuh_bukan_ln(self):
+        fields, _ = self.detect(_EN_TITLE_LINES, ["Law Number 9 of 1968 (State Gazette of the Republic of Indonesia Number 53 of 1968)."])
+        self.assertEqual(fields["nomor_ln"].category, td.METADATA_MISSING)
+        self.assertEqual(fields["nomor_tln"].category, td.METADATA_MISSING)
+
+    def test_stempel_hasil_scan_rusak(self):  # uu-no-1-tahun-2004 "2OA4", uu-no-45-tahun-2009 "in.Ia,karta"
+        lines = list(_EN_SIGNATURE_LINES)
+        lines[0], lines[1], lines[5], lines[6] = "Enacted in.Ia,karta", "on 14 January 2OA4", "Promulgated in Jaka-rta", "an 14 January 2AO4"
+        lines[10] = "STATE GAZET\"E OF THE REPUBLIC OF INDONESIA OF 2OO4 NUMBER 5"
+        fields, issues = self.detect(_EN_TITLE_LINES, lines, source="ocr_layer")
+        self.assertEqual(fields["tanggal_penetapan"].normalized, "2004-01-14")
+        self.assertEqual(fields["tanggal_pengundangan"].normalized, "2004-01-14")
+        self.assertEqual(fields["tempat_penetapan"].normalized, "Jakarta")
+        self.assertEqual(fields["tahun_pengundangan"].normalized, "2004")
+        self.assertEqual(issues, [])
+
+    def test_varian_issued(self):  # uu-no-16-tahun-2011
+        lines = ["Issued in Jakarta"] + _EN_SIGNATURE_LINES[1:]
+        fields, _ = self.detect(_EN_TITLE_LINES, lines)
+        self.assertEqual(fields["tanggal_penetapan"].value, "14 January 2004")
+
+    def test_contoh_format_dilewati(self):  # Lampiran UU 13/2022: "Enacted in Jakarta / on ..."
+        template = ["Enacted in Jakarta", "on ...", "PRESIDENT OF THE REPUBLIC OF INDONESIA,", "signed", "JOKO WIDODO",
+                    "STATE GAZETTE OF THE REPUBLIC OF INDONESIA OF ... NUMBER ..."]
+        fields, _ = self.detect(_EN_TITLE_LINES, template)
+        self.assertEqual(fields["tanggal_penetapan"].category, td.METADATA_MISSING)
+        self.assertEqual(fields["nomor_ln"].category, td.METADATA_MISSING)
+
+    def test_cek_konsistensi(self):
+        lines = list(_EN_SIGNATURE_LINES)
+        lines[1] = "on 14 January 2003"  # tahun penetapan beda judul, pengundangan tetap 2004
+        lines[6] = "on 2 January 2003"   # pengundangan sebelum penetapan; tahun LN beda
+        elucidation = ["ELUCIDATION", "OF", "LAW OF THE REPUBLIC OF INDONESIA", "NUMBER 1 OF 2005", "ON", "STATE TREASURY"]
+        _, issues = self.detect(_EN_TITLE_LINES, lines, elucidation)
+        self.assertEqual({f.label for f in issues},
+                         {"Tahun penetapan", "Tanggal pengundangan", "Tahun Lembaran Negara", "Tahun (Penjelasan)"})
+        self.assertEqual({f.status for f in issues}, {"HIGH"})
+
+    def test_contoh_judul_di_lampiran_bukan_mismatch(self):  # Lampiran UU 13/2022 memuat contoh judul UU lain
+        example = ["ELUCIDATION", "OF", "LAW OF THE REPUBLIC OF INDONESIA", "NUMBER 3 OF 2011", "ON", "FUND TRANSFERS"]
+        actual = ["ELUCIDATION", "OF", "LAW OF THE REPUBLIC OF INDONESIA", "NUMBER 1 OF 2004", "ON", "STATE TREASURY"]
+        _, issues = self.detect(_EN_TITLE_LINES, _EN_SIGNATURE_LINES, example, actual)
+        self.assertEqual(issues, [])
+
+    def test_nama_file_beda_dengan_judul(self):  # uu-no-15-tahun-2011_terjemah.pdf berisi UU 15/2019
+        _, issues = self.detect(_EN_TITLE_LINES, _EN_SIGNATURE_LINES, filename="uu-no-1-tahun-2011_terjemah.pdf")
+        self.assertEqual([(f.label, f.status, f.normalized) for f in issues], [("Nama file", "REVIEW", "nomor 1 tahun 2004")])
+
+    def test_halaman_gambar_disebut_saat_hilang(self):  # stempel tanda tangan gambar murni, server tanpa OCR
+        article = "Article 1 This Law comes into force on the date of its promulgation."
+        pages = [(1, _page_from_lines(1, _EN_TITLE_LINES)[1], "native"), (3, _page_from_lines(3, [article])[1], "native")]
+        fields = {f.field: f for f in td.detect_metadata_en(pages)}
+        self.assertEqual(fields["tanggal_penetapan"].status, "REVIEW")
+        self.assertIn("hal. 2", fields["tanggal_penetapan"].detail)
+        # Halaman stempel yang hanya memuat nomor halaman juga dihitung halaman gambar (UU 21/2014).
+        pages.insert(1, (2, _page_from_lines(2, ["- 2 -"])[1], "native"))
+        fields = {f.field: f for f in td.detect_metadata_en(pages)}
+        self.assertIn("hal. 2", fields["tanggal_penetapan"].detail)
+
+
 class MetadataTest(unittest.TestCase):
     @staticmethod
     def detect(*pages):

@@ -121,6 +121,7 @@ Menjalankan regression test (dari folder `typo_detector`):
 typo_detector/
 ├── api/check.py     # endpoint POST /api/check (Vercel Python Function) + server uji lokal
 ├── public/index.html  # upload, preview PDF hasil pemeriksaan, sidebar temuan, unduh PDF/CSV
+├── public/release-notes.md  # catatan rilis V0 s.d. terbaru, ditampilkan di halaman web
 ├── vercel.json      # konfigurasi function (maxDuration, file yang ikut di-bundle)
 └── .vercelignore    # .venv, input/, output/, tmp/, eval/, dst tidak ikut di-upload
 ```
@@ -158,6 +159,25 @@ Alur halaman web (V2):
    menampilkan keterangannya.
 4. Kalau PDF.js gagal dimuat (mis. tanpa internet), preview memakai viewer PDF bawaan
    browser, dan klik temuan membuka halamannya.
+5. **Catatan rilis.** Tombol *Catatan rilis* ada di halaman unggah dan di toolbar. Tombol ini
+   membuka riwayat pengembangan dari V0 sampai versi terbaru, yang bisa diurutkan dari terbaru
+   atau terlama dan dilompati per versi. Tombol diberi titik merah kalau ada versi yang belum
+   dibaca sejak kunjungan terakhir; status ini disimpan di browser. Versi terbaru juga
+   ditampilkan di samping judul halaman.
+
+**Menambah catatan rilis:** tulis bagian baru di **paling atas** `public/release-notes.md`
+dengan format berikut. Halaman web membaca file itu apa adanya, tanpa build.
+
+```markdown
+## V2.5 | 10 November 2026 | Judul singkat
+
+Satu paragraf ringkasan.
+
+### Baru
+- poin (sub-poin diindentasi 2 spasi; **tebal** dan `kode` didukung)
+### Perbaikan
+- poin
+```
 
 **File di atas batas server** (3 MB di Vercel, atau `TYPO_MAX_UPLOAD_MB`). Dari 6.046 PDF
 UU/PP/Perpres di korpus, 269 (4,5%) melewati batas ini, dan hampir semuanya berupa scan
@@ -865,8 +885,7 @@ Halaman berbahasa Inggris diperiksa dengan `classify_word_en`:
 - **Yang dilewati:**
   - pemenggalan akhir baris pada kata majemuk tidak dilaporkan, karena di bahasa Inggris
     tanda hubung itu bagian kata;
-  - aturan khusus Indonesia (awalan di-/ke-, ejaan lama) tidak berjalan;
-  - metadata dilewati untuk dokumen yang dominan Inggris (belum didukung).
+  - aturan khusus Indonesia (awalan di-/ke-, ejaan lama) tidak berjalan.
 
 Hasil pada 22 terjemahan: **43 TYPO** dan **13 SPACING**, kebanyakan kesalahan asli:
 - salah eja: `goverment`, `repeteadly`, `perfoming`, `preceeding`, `posseses`, `resepective`,
@@ -877,6 +896,57 @@ Hasil pada 22 terjemahan: **43 TYPO** dan **13 SPACING**, kebanyakan kesalahan a
 Sisanya varian ejaan atau istilah teknis yang masih layak dicek (`aircrafts`, `immoveable`,
 `metabolomic`). Hanya satu kata yang ditandai `UNTRANSLATED` (`aktiva`). Pada 142 dokumen
 Indonesia, jumlah highlight tidak berubah (926).
+
+**Metadata** dokumen yang dominan berbahasa Inggris dibaca `detect_metadata_en`. Field,
+kategori, warna, dan `_metadata.csv`-nya sama dengan dokumen Indonesia:
+
+| Field | Pola |
+|---|---|
+| Jenis, nomor, tahun, tentang | `LAW OF THE REPUBLIC OF INDONESIA` / `NUMBER 1 OF 1979` / `ON` / ... sampai `BY THE BLESSINGS OF ...`, `PRESIDENT OF THE REPUBLIC ...`, atau `Considering`. Jenis lain: `GOVERNMENT REGULATION`, `PRESIDENTIAL REGULATION`, dst. |
+| Penetapan | `Enacted in Jakarta` (juga `Issued`, `Ratified`) → `on <tanggal>` → jabatan → `signed` → nama |
+| Pengundangan | `Promulgated in Jakarta` atau `Promulgated` saja → pola yang sama |
+| LN | `STATE GAZETTE ... OF 2011 NUMBER 49`, `YEAR 2025 NUMBER 162`, `NUMBER 5 OF 2004` (huruf kapital; sitasi di batang tubuh memakai huruf campuran) |
+| TLN | `SUPPLEMENT TO/OF THE STATE GAZETTE ... NUMBER 5248`, kemunculan terakhir |
+
+Halaman tanda tangan terjemahan umumnya stempel hasil scan, sehingga teksnya sering rusak.
+Yang ditangani:
+- angka terbaca huruf: `2OA4`, `2AO4`, `2OOg`, `2l April`;
+- kata penanda rusak: `trnacted in`, `an 14 January`, `ort 24 September`;
+- nama tempat rusak: `Jaka-rta` (kolom `normalized` berisi `Jakarta`).
+
+Kalau tanggalnya terlalu rusak (`2 i. April 2Ol7`), nilainya dilaporkan apa adanya sebagai
+perlu dicek. Contoh format di Lampiran UU 13/2022 (`on ...`, `NUMBER ... TAHUN ...`) dilewati.
+
+**Cek konsistensi:**
+- judul Penjelasan (`ELUCIDATION OF ...`) dan Lampiran (`ANNEX ...`) dibanding judul. Cukup
+  satu judul yang cocok, karena Lampiran UU 13/2022 memuat contoh judul peraturan lain;
+- tahun penetapan dibanding judul;
+- tanggal pengundangan tidak lebih awal dari penetapan;
+- tahun LN dibanding tanggal pengundangan;
+- nama file `uu-no-N-tahun-Y` dibanding judul (REVIEW).
+
+Hasil pada 22 terjemahan (`eval/scan_metadata_en.py`):
+
+| | Dengan OCR | Tanpa OCR (Vercel) |
+|---|---|---|
+| Judul, jenis, nomor, tahun, tentang | 22/22 | 22/22 |
+| Tanggal dan pejabat penetapan | 22/22 | 9/22 |
+| Tanggal dan pejabat pengundangan | 22/22 | 9/22 |
+| Nomor LN | 22/22 | 8/22 |
+| Nomor TLN | 19/22 | 19/22 |
+
+- Tiga TLN yang kosong (UU 13/2022, 26/2000, 42/1999) memang tidak tertulis di dokumennya.
+- Tanpa OCR, 13 dokumen tidak terbaca blok tanda tangannya karena halamannya gambar, dan
+  keterangan field menyebut nomor halaman gambar itu. Di UU 4/2011 tanggal penetapannya
+  terlalu rusak, sehingga dilaporkan sebagai perlu dicek. Di UU 45/2009, baris LN tidak terbaca
+  (`IqUMBER`).
+- Satu temuan nyata: `uu-no-15-tahun-2011_terjemah.pdf` ternyata berisi UU 15/**2019**.
+- Tidak ada MISMATCH palsu pada mode OCR.
+
+Pemilihan teks OCR ulang (`_unknown_word_ratio`) kini juga memakai kamus Inggris. Pada 6
+dokumen scan Indonesia, 5 hasilnya identik; di UU 81/2024 satu halaman berganti pilihan teks
+(+1 `OCR_REVIEW`, metadata tetap). Pada 142 dokumen Indonesia tanpa OCR, metadata dan temuan
+identik dengan versi sebelumnya.
 
 ## Batasan V2
 

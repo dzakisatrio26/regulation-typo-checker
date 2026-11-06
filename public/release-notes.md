@@ -1,0 +1,149 @@
+# Catatan rilis Typo Checker PDF
+
+<!--
+Cara menambah rilis: tulis bagian baru di PALING ATAS dengan format yang sama.
+  ## V<versi> | <tanggal> | <judul singkat>
+  Satu paragraf ringkasan.
+  ### Baru / Perbaikan / Perubahan / Batasan / Riset
+  - poin
+Halaman web membaca file ini apa adanya; **tebal** dan `kode` didukung.
+-->
+
+## V2.5 | 6 November 2026 | Metadata dokumen berbahasa Inggris
+
+Terjemahan resmi UU berbahasa Inggris kini juga diperiksa metadatanya, dengan tab dan penandaan yang sama seperti dokumen Indonesia.
+
+### Baru
+- Metadata terjemahan dideteksi dan ditandai di PDF:
+  - judul, jenis, nomor, tahun, dan tentang (`LAW OF THE REPUBLIC OF INDONESIA / NUMBER 1 OF 1979 / ON ...`);
+  - tempat, tanggal, dan pejabat penetapan (`Enacted in Jakarta`, juga `Issued in Jakarta`);
+  - tempat, tanggal, dan pejabat pengundangan (`Promulgated in Jakarta`);
+  - nomor Lembaran Negara (`STATE GAZETTE ...`) dan Tambahan Lembaran Negara (`SUPPLEMENT TO THE STATE GAZETTE ...`).
+- Cek konsistensi: judul Penjelasan/Lampiran dibanding judul, tahun penetapan, urutan tanggal, tahun Lembaran Negara, serta **nama file dibanding judul**. Contohnya file `uu-no-15-tahun-2011_terjemah.pdf` ternyata berisi UU 15/2019.
+- Teks rusak pada stempel hasil scan tetap terbaca (`14 January 2OA4` menjadi 2004-01-14, `Jaka-rta` menjadi Jakarta).
+
+### Perbaikan
+- Pembacaan ulang OCR kini menilai halaman terjemahan dengan kamus Inggris juga, tidak hanya kamus Indonesia.
+
+### Batasan
+- Pada 13 dari 22 terjemahan, halaman tanda tangan berupa gambar, sehingga butuh OCR. Di server tanpa OCR, field-nya dilaporkan tidak ditemukan beserta nomor halaman gambarnya.
+
+## V2.4 | 2 November 2026 | Catatan rilis di halaman web
+
+Riwayat pengembangan kini bisa dibaca langsung dari halaman web, dari versi paling awal sampai yang terbaru.
+
+### Baru
+- Tombol **Catatan rilis** di halaman unggah dan di toolbar hasil pemeriksaan.
+- Urutan bisa dipilih (terbaru dulu atau terlama dulu), dan setiap versi bisa dibuka langsung dari daftar versi.
+- Tanda **baru** pada tombol kalau ada versi yang belum Anda baca sejak kunjungan terakhir.
+
+## V2.3 | 30 Oktober 2026 | Dokumen berbahasa Inggris
+
+Terjemahan resmi UU berbahasa Inggris kini diperiksa dengan kamus bahasa Inggris, tidak lagi dengan kamus Indonesia.
+
+### Baru
+- Bahasa dikenali **per halaman**, jadi lampiran berbahasa Inggris di dokumen Indonesia (mis. naskah perjanjian) juga ikut diperiksa dengan kamus Inggris. Dari 22 terjemahan UU, semua halamannya dikenali sebagai bahasa Inggris. Dari 2.400 halaman dokumen Indonesia, hanya satu halaman lampiran berbahasa Inggris yang ikut dikenali.
+- Typo bahasa Inggris (`goverment`, `repeteadly`, `preceeding`), spasi hilang (`apartmentsbetween`, `istransferred`), dan kata yang tertulis dua kali (`the the`).
+- Kategori baru **Belum diterjemahkan**: kata bahasa Indonesia umum yang tertinggal di teks berbahasa Inggris.
+- Istilah hukum Inggris (`hereinafter`, `arbitral`), istilah Belanda/Latin (`staatsblad`, `mutatis mutandis`), serta nama dan istilah Indonesia yang memang dipertahankan (`adat`, `ulayat`, `rupiah`) tidak ditandai sebagai typo.
+- Toolbar menampilkan bahasa dokumen ("Bahasa Inggris").
+
+### Batasan
+- Metadata (judul, penetapan, pengundangan) belum dideteksi untuk dokumen berbahasa Inggris.
+
+### Riset
+- Uji coba deteksi typo yang kebetulan menjadi kata lain yang sah (`kepala` untuk *kepada*, `mengenal` untuk *mengenai*). Statistik dari ribuan peraturan menangkap ±80% typo uji dengan sedikit tanda palsu. Model bahasa IndoBERT hanya menambah 3–7 poin dengan biaya besar (±1,3 GB, tidak bisa jalan di server web). Fitur ini **belum dipasang**; menunggu keputusan.
+
+## V2.2 | 30 Oktober 2026 | File besar
+
+PDF di atas batas server (3 MB) tidak lagi ditolak.
+
+### Baru
+- File besar dikompres di browser: gambar, logo, tanda tangan hasil scan, peta, dan aset visual lain dihapus dari salinan yang dikirim ke server. Sebelum proses dimulai, muncul **konfirmasi** yang menjelaskan apa yang dihapus beserta perkiraan ukurannya.
+- Preview dan PDF yang diunduh tetap memakai **dokumen asli** dengan kualitas penuh, karena tanda hasil pemeriksaan ditempelkan kembali ke dokumen asli.
+- Dokumen sangat besar (mis. UU 6/2023, 81 MB, 1.127 halaman) otomatis dibagi menjadi beberapa bagian, lalu hasilnya digabung. Dokumen hasil scan yang dibagi diperiksa dua tahap, sehingga salah baca OCR yang tampil sebagai temuan tetap sedikit (48, setara pemeriksaan utuh).
+
+### Perbaikan
+- Saran koreksi kini selalu sama untuk dokumen yang sama. Sebelumnya, saran untuk kata yang skornya seri bisa berbeda antar pemeriksaan.
+
+### Batasan
+- Teks di dalam gambar tidak diperiksa pada file yang dikompres.
+- Pada dokumen yang dibagi, sebagian cek konsistensi metadata lintas bagian tidak berjalan.
+
+## V2.1 | 29 Oktober 2026 | Progress dan peringatan dokumen scan
+
+### Baru
+- **Progress bar** selama pemeriksaan: persentase unggahan, lalu tahap per halaman ("Membaca halaman 12 dari 40", "OCR halaman 3 dari 8", "Memeriksa kata"), lengkap dengan waktu berjalan.
+- **Konfirmasi dokumen hasil scan.** Kalau ≥20% halaman berupa scan, muncul peringatan bahwa hasil OCR jauh kurang akurat dibanding PDF berteks asli, beserta perkiraan lama pemeriksaan.
+
+## V2.0 | 28 Oktober 2026 | Akurasi meningkat dan tampilan baru
+
+Pada 142 dokumen uji, jumlah tanda turun **50%** (1.854 → 926), sementara jenis kesalahan yang terdeteksi justru bertambah.
+
+### Baru
+- **Tampilan hasil baru:** PDF hasil pemeriksaan langsung tampil sebagai preview. Daftar temuan ada di sidebar yang bisa disembunyikan, dan mengklik temuan langsung melompat ke posisinya di dokumen. Tab terpisah untuk metadata menaruh isu di urutan teratas.
+- **Kesalahan spasi** yang hanya terlihat dari dua kata berdampingan: `di maksud` (seharusnya *dimaksud*), `didalam` (seharusnya *di dalam*), `masing masing` (seharusnya *masing-masing*), dan kata yang tertulis dua kali (`dan dan`).
+- **Typo kata umum yang dulu tersembunyi** kini tampil, mis. `dnegan`, `Thaun`, `Mahkamah Agang`.
+- **Pembacaan ulang dokumen scan.** Teks OCR bawaan JDIH pada PDF scan dibaca ulang. Kata rusak turun dari 2,4% menjadi 1,0%, dan metadata dokumen scan ikut lebih lengkap.
+
+### Perbaikan
+- Kosakata dari ±4.800 peraturan dipakai sebagai acuan, sehingga istilah sah di luar KBBI (`royong`, `satyalancana`, `habibie`) tidak lagi ditandai.
+- Kata bahasa Inggris dikenali lewat kamus Inggris. Sebelumnya ditebak dari akhiran kata, dan typo seperti `banyal` atau `tangal` ikut terlewat.
+- Nama tempat dan orang dikenali dari daftar wilayah Kemendagri, kata penanda (Kabupaten, Sungai, ...), dan nama penandatangan. Typo di dalam nama (`Kotamadya Daserah`) tetap ditandai.
+- Dokumen berejaan lama dikenali dari isinya, bukan hanya tahunnya. Ejaan lama yang memang asli dari zamannya tidak lagi memenuhi halaman dengan tanda oranye; ejaan serapan Belanda (`legislatief`, `personeel`) juga dikenali.
+- Istilah asing cukup ditandai sekali per dokumen. Kata di dalam kalimat berbahasa Inggris hanya dicatat di CSV.
+
+## V1.2 | 28 Oktober 2026 | Deteksi metadata peraturan
+
+### Baru
+- Metadata dideteksi dan ditandai kotak berwarna dengan keterangan:
+  - judul, jenis, nomor, tahun, dan tentang;
+  - tempat, tanggal, dan pejabat penetapan;
+  - tanggal dan pejabat pengundangan;
+  - nomor Lembaran Negara dan Tambahan Lembaran Negara.
+- **Cek konsistensi metadata**, mis. judul Penjelasan UU 4/1955 tertulis "Tahun **1995**", tahun Lembaran Negara yang berbeda dengan tanggal pengundangan, atau tanggal pengundangan yang lebih awal dari penetapan.
+- Laporan `_metadata.csv` dan tabel metadata di halaman web.
+
+### Perbaikan
+- Keterangan metadata kini muncul saat kursor diarahkan atau diklik.
+- Judul dengan format tak biasa (mis. "UNDANG-UNDANG 1946 NOMOR 15"), watermark diagonal, dan blok tanda tangan tanpa "ttd." kini terbaca. Pada sampel 240 UU, metadata wajib terbaca lengkap pada 225 dokumen.
+
+## V1.1 | 28 Oktober 2026 | Istilah hukum dan istilah asing
+
+### Perbaikan
+- Istilah hukum serapan yang sah tetapi tidak ada di KBBI (`minuta`, `ajudikasi`, `subrogasi`, `konsideran`, `pledoi`) tidak lagi ditandai.
+- Istilah Latin/Belanda/Inggris (`petita`, `specialis`, `waarmerking`) ditandai sebagai **istilah asing**, bukan typo. Kata yang ditulis miring atau berada di frasa asing juga dikenali.
+- Kata yang terpenggal di akhir baris (`sebagai-` + `mana`) ditandai dengan saran yang tepat. Kata ulang (`masing-masing`) tidak ditandai.
+
+## V1.0 | 27 Oktober 2026 | Pemeriksaan lengkap pertama
+
+Versi pertama yang bisa dipakai lewat halaman web.
+
+### Baru
+- **Halaman web** untuk mengunggah PDF dan mengunduh hasil (PDF bertanda dan CSV).
+- **OCR** untuk halaman hasil scan tanpa teks. Salah baca OCR dipisahkan dari typo dokumen.
+- **Warna per kategori:**
+  - typo kuat (merah) dan perlu dicek (kuning);
+  - ejaan lama (oranye) dan istilah asing (biru);
+  - spasi/tanda hubung (merah muda), teks rusak (cyan), dan OCR (ungu).
+- **Catatan di sisi kanan halaman** untuk setiap tanda, serta keterangan lengkap saat kursor diarahkan.
+- **Teks rusak** dikenali dan diperbaiki otomatis (mis. `UndangÄundang`).
+- **Laporan ringkas per pola** (`_summary.csv`): kata yang sama cukup dinilai sekali.
+
+### Perbaikan
+- Batas kemiripan dikalibrasi ulang dari dokumen nyata, sehingga kandidat palsu pada dokumen modern turun dari 26 menjadi ±4 tanpa kehilangan typo asli.
+- Kata berimbuhan (`dipertanggungjawabkan`), kata ulang, dan kata yang terpotong di akhir baris tidak lagi ditandai.
+- Kandidat yang sarannya tidak didukung isi dokumen (umumnya nama atau istilah asing) hanya dicatat di CSV.
+
+## V0 | 8 Oktober 2026 | Spesifikasi dan prototipe
+
+Rancangan dasar typo checker untuk dokumen peraturan berbahasa Indonesia.
+
+### Baru
+- Pemeriksaan kata terhadap kamus KBBI (74.536 kata) ditambah pencocokan kemiripan untuk menemukan typo "jelas" seperti `Indonsia` → *Indonesia*.
+- Kata berimbuhan dikenali lewat stemming bahasa Indonesia.
+- Lokasi typo ditandai langsung di PDF (merah = kuat, kuning = perlu dicek), dan laporannya diekspor ke CSV.
+- Satu folder PDF bisa diperiksa sekaligus.
+
+### Batasan
+- Belum mendukung PDF hasil scan, kesalahan yang bergantung konteks kalimat, maupun tata bahasa.
