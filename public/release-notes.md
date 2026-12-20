@@ -9,6 +9,80 @@ Cara menambah rilis: tulis bagian baru di PALING ATAS dengan format yang sama.
 Halaman web membaca file ini apa adanya; **tebal** dan `kode` didukung.
 -->
 
+## V2.8 | 15 Desember 2026 | Dokumen scan lebih cepat, typo yang terlewat berkurang
+
+Dokumen hasil scan selesai lebih dari dua kali lebih cepat. Pada uji 4.000 typo sintetis, typo yang terdeteksi naik dari **88%** menjadi **92%**.
+
+### Baru
+- **OCR beberapa halaman sekaligus.** UU 3/2022 (130 halaman scan) turun dari ±10 menit menjadi ±4,5 menit, dengan hasil baca yang sama persis. Dokumen scan besar yang dibagi menjadi beberapa bagian tidak lagi di-OCR dua kali.
+- **Dokumen sebelum 1972 yang sudah diketik ulang dengan EYD** kini diperiksa seperti dokumen modern. Typo yang terdeteksi di dokumen ini naik dari 57% menjadi 96%, misalnya `pejanjian`, `Meneri`, dan `yag`.
+- Salah ketik yang kebetulan sama dengan kata KBBI yang sangat jarang (`berlau` untuk *berlaku*, `entang` untuk *tentang*) kini ditandai **perlu dicek** di UU, PP, dan Perpres.
+
+### Perbaikan
+- Pemeriksaan kata 2 kali lebih cepat, dan sarannya mengutamakan kata yang lazim di peraturan: `myasarakat` kini disarankan *masyarakat*, bukan *masarakat*.
+- Ejaan lama tidak baku (`fihak`, `anggauta`, `fungsionil`) tidak lagi ditandai sebagai typo, hanya dicatat di CSV.
+- `masing-` di ujung baris dan `kerja samanya` tidak lagi ditandai.
+
+### Batasan
+- Salah ketik yang menjadi kata KBBI langka berhuruf 3–4 (`drai`, `dsn`) sebagian besar masih lolos. Di Permen aturan ini dimatikan, karena banyak kata sah yang tidak dikenal leksikon peraturan.
+
+## V2.7.2 | 19 November 2026 | Satu web dengan Perapih Tabel, mode terang & gelap
+
+Typo Checker kini satu web dengan **Perapih Tabel PDF**, dan bisa dipakai dalam mode terang maupun gelap. Pemeriksaan typo tidak berubah.
+
+### Perubahan
+- Halaman awal web kini menampilkan pilihan alat: **Typo Checker** atau **Perapih Tabel**.
+- Bilah di atas setiap halaman dipakai untuk berpindah alat. Typo Checker kini ada di alamat `typo.html`.
+- **Mode terang & gelap.** Tombol bulan/matahari di kanan atas mengganti mode, dan pilihannya berlaku di semua alat.
+  - Bawaannya mengikuti pengaturan Windows.
+  - Warna mode terang diselaraskan dengan Perapih Tabel; mode gelap tetap seperti sebelumnya.
+
+## V2.7.1 | 13 November 2026 | Keterangan untuk dokumen hasil scan tanpa teks
+
+Dokumen hasil scan yang tidak menyimpan teks sama sekali kini diberi keterangan yang jelas, tidak lagi sepuluh label "tidak ditemukan".
+
+### Perbaikan
+- Kalau semua halaman berupa gambar tanpa teks (misalnya UU 6/1997), PDF hasil hanya menampilkan **satu** label: *hasil scan tanpa teks; perlu OCR*. Dokumen ini juga dihitung satu isu metadata.
+- Peringatan di halaman web menyarankan menjalankan OCR lebih dulu (misalnya di Adobe Acrobat: Scan & OCR > Recognize Text, lalu simpan), kemudian mengunggah ulang file hasilnya.
+- Metadata yang tidak ditemukan karena halamannya berupa gambar kini dijelaskan juga pada dokumen berbahasa Indonesia, tidak hanya pada terjemahan berbahasa Inggris.
+- Perbaikan error pada mode `--verbose` sejak V2.7.
+
+### Catatan
+- Teks hasil scan yang bisa diblok di Adobe Acrobat belum tentu tersimpan di file. Sebagian besar dokumen scan di JDIH memang menyimpan teks hasil OCR yang tak terlihat, tetapi pada scan murni Acrobat menjalankan OCR sendiri di memori. Teks itu tidak ikut terkirim ke pemeriksa kecuali file disimpan ulang setelah OCR.
+
+## V2.7 | 12 November 2026 | Typo yang berupa kata sah
+
+Salah ketik yang kebetulan menjadi kata lain yang sah, seperti `kepala` untuk *kepada*, `uang` untuk *yang*, atau `mengenal` untuk *mengenai*, kini bisa ditemukan dari konteks kalimatnya. Kategorinya baru, **Kata sah, cek konteks**, dengan warna biru keunguan.
+
+### Baru
+- Setiap kata dibandingkan dengan pasangannya yang hanya berselisih satu huruf, menurut kebiasaan penulisan di ±5.900 UU, PP, dan Perpres. Contoh: `belanja desa uang diatur` → *yang*, `berlaku surat sejak` → *surut*.
+- Typo yang tersalin di banyak dokumen dan dulu dianggap sah kini juga diperiksa, misalnya `kemanan` (*keamanan*), `menganggu` (*mengganggu*), dan `bersangkuan` (*bersangkutan*).
+- Pada uji 1.000 typo sintetis, 78% tertangkap, dan 99% sarannya tepat.
+
+### Batasan
+- Temuan kategori ini selalu **perlu dicek**. Typo semacam ini jarang di dokumen yang sudah terbit, sehingga sebagian besar tanda berupa kata yang memang benar tetapi jarang dipakai dalam konteks itu (sekitar 1 tanda per 3.000 kata).
+- Varian ejaan (`ijin/izin`, `obyek/objek`) dan pasangan yang sama-sama lazim (`ditetapkan/diterapkan`, `pejabat/penjabat`) tidak diperiksa.
+- Halaman hasil scan, halaman berbahasa Inggris, dan dokumen berejaan lama dilewati.
+
+## V2.6 | 12 November 2026 | Typo satu huruf yang terlewat
+
+Typo satu huruf yang dulu sering lolos kini tertangkap. Pada uji 4.000 typo sintetis di 142 dokumen, typo yang terdeteksi naik dari **60%** menjadi **88%**, dan untuk salah ketik satu huruf (`dengsn`) dari 31% menjadi 83%.
+
+### Baru
+- Salah ketik pada kata 5–8 huruf (`dengsn`, `bebetapa`, `adlaah`) kini ditandai **REVIEW**. Sebelumnya skor kemiripannya selalu di bawah ambang.
+- Typo pada kata berimbuhan (`dilakukn`, `diteetapkan`) mendapat saran yang tepat. Daftar saran kini memuat bentuk berimbuhan yang sering dipakai di korpus peraturan, tidak hanya kata dasar KBBI.
+- Kata pendek 3–4 huruf juga diperiksa (`yng`, `untk`, `Pasl`, `Dcsa`).
+- Kata yang hanya "lolos" karena pemotongan imbuhan, tetapi tidak pernah dipakai di korpus, kini ditandai (`memberikn`, `seperi`, `transpotasi`, `dangan`).
+- Typo pada judul berhuruf kapital (`TENTNG`) tidak lagi dianggap singkatan.
+
+### Perbaikan
+- Pada 142 dokumen uji, ditemukan 49 typo asli yang sebelumnya terlewat, seperti `sepenuhnha`, `NOMNOR`, `dindangkannya`, `pejaknya`, `barnag`, dan `kegaitan`. Tambahannya kecil, sekitar 1 tanda per 5.000 kata, dan tidak ada temuan lama yang hilang.
+- `kegunaanya` dan `keanggotaanya` kini ditandai **HIGH**.
+
+### Batasan
+- Aturan baru tidak berlaku untuk dokumen berejaan lama, halaman hasil OCR, nama tempat, dan istilah asing. Ejaan lama yang tidak baku di dokumen modern (`fihak`, `anggauta`) bisa ikut ditandai REVIEW.
+- Typo yang kebetulan menjadi kata sah (`pasar` untuk *pasal*) belum ditangani.
+
 ## V2.5 | 6 November 2026 | Metadata dokumen berbahasa Inggris
 
 Terjemahan resmi UU berbahasa Inggris kini juga diperiksa metadatanya, dengan tab dan penandaan yang sama seperti dokumen Indonesia.

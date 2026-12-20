@@ -1,0 +1,19 @@
+# Ejaan tidak baku yang lazim di peraturan lama ("fihak", "anggauta"): bukan salah ketik dan wajar
+# untuk zamannya, jadi hanya dicatat di CSV (HISTORICAL_SPELLING, tidak disorot).
+# bentuk lama<TAB>bentuk baku
+anggauta	anggota
+anggautanya	anggotanya
+aseli	asli
+aselinya	aslinya
+disyahkan	disahkan
+fihak	pihak
+fihaknya	pihaknya
+fungsionil	fungsional
+hadlir	hadir
+keanggautaan	keanggotaan
+mengesyahkan	mengesahkan
+pengesyahan	pengesahan
+rachmat	rahmat
+rakhmat	rahmat
+rutine	rutin
+syahnya	sahnya

@@ -1,0 +1,62 @@
+# Pasangan confusion set yang TIDAK diperiksa oleh detektor typo kata sah
+# (REAL_WORD, eval/realword/build_ngrams.py --export). Satu pasangan per baris,
+# urutan bebas. Baris # = komentar.
+#
+# Sumber:
+# 1. Varian ejaan baku/tidak baku (PUEBI/KBBI) yang keduanya lazim di dokumen
+#    peraturan: bukan typo, jadi tidak dilaporkan sebagai typo kata sah.
+# 2. Pasangan yang sama-sama sah di konteks yang sama. Dipilih dari korpus latih
+#    (bukan sampel eval) dengan eval/realword/selfflag.py: >= 2% kemunculan kata
+#    di korpus sendiri sudah ditandai pada REAL_WORD_THRESHOLD. Pasangan dengan
+#    laju tinggi karena korpusnya memang memuat typo itu (mengenal/mengenai,
+#    darah/daerah di "Rakyat Darah", asal/pasal, tahan/tahun, makan/maka,
+#    menurun/menurut, karet/maret, dibawa/dibaca) sengaja TIDAK dikecualikan.
+
+# 1. varian ejaan
+praktik praktek
+pemukiman permukiman
+pelindungan perlindungan
+objek obyek
+subjek subyek
+provinsi propinsi
+utang hutang
+terutang terhutang
+izin ijin
+perizinan perijinan
+miliar milyar
+sistem sistim
+risiko resiko
+asas azas
+akta akte
+diubah dirubah
+efektivitas efektifitas
+mengoordinasikan mengkoordinasikan
+kementerian kementrian
+material materiil
+
+# 2. sama-sama sah di konteks yang sama (selfflag.py, korpus latih)
+ditetapkan diterapkan
+menetapkan menerapkan
+penetapan penerapan
+penerapan penyerapan
+pejabat penjabat
+antara antar
+teknis teknik
+ini kini
+ini tni
+ini inti
+diangkat diangkut
+pemanfaatan kemanfaatan
+sarana saran
+ekonomi ekonomis
+bumn bumd
+tugas tegas
+kebutuhan keutuhan
+hormat format
+penyerahan pengerahan
+pph ppn
+klasifikasi klarifikasi
+tergantung bergantung
+mendorong pendorong
+baik naik
+fasilitas fasilitasi

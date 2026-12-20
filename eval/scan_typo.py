@@ -35,6 +35,7 @@ def _load():
         spec = importlib.util.spec_from_file_location("typo_detector", ROOT / "typoDetectorV0.0.py")
         _td = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(_td)
+        _td.OCR_WORKERS = 1  # dokumennya sudah diproses paralel
         d = ROOT / "dictionary"
         dict_set, dict_list, categories = _td.load_dictionary_with_categories(d / "kbbi.csv", d / "legal_terms.txt", d)
         _resources = (dict_set, dict_list, _td.KbbiStemmer(dict_set), categories)

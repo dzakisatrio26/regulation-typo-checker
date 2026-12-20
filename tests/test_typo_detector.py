@@ -6,6 +6,7 @@ asli yang harus tetap terdeteksi. Jalankan dari folder typo_detector:
 """
 
 import importlib.util
+import time
 import unittest
 from pathlib import Path
 
@@ -460,16 +461,11 @@ class KosakataV2Test(unittest.TestCase):
     def test_ocr_ulang_pilih_teks_terbaik(self):  # PP 32/2023: text layer JDIH "fresioen", "kmbaran"
         layer = [_word(t) for t in ("fresioen", "republik", "kmbaran", "negara")]
         ocr = [_word(t) for t in ("presiden", "republik", "lembaran", "negara")]
-        original = td.extract_words_ocr
-        try:
-            td.extract_words_ocr = lambda page, zoom, lang: ocr
-            words, source = td._better_ocr_text(None, layer, self.dict_set, self.stemmer, self.categories, False, "x")
-            self.assertEqual((words, source), (ocr, "ocr"))
-            # text layer yang lebih bersih dipertahankan
-            words, source = td._better_ocr_text(None, ocr, self.dict_set, self.stemmer, self.categories, False, "x")
-            self.assertEqual(source, "ocr_layer")
-        finally:
-            td.extract_words_ocr = original
+        words, source = td._better_ocr_text(layer, ocr, self.dict_set, self.stemmer, self.categories, False, "x")
+        self.assertEqual((words, source), (ocr, "ocr"))
+        # text layer yang lebih bersih dipertahankan
+        words, source = td._better_ocr_text(ocr, layer, self.dict_set, self.stemmer, self.categories, False, "x")
+        self.assertEqual((words, source), (ocr, "ocr_layer"))
 
     # --- fase 4: spasi kontekstual ---
 
@@ -502,6 +498,123 @@ class KosakataV2Test(unittest.TestCase):
         # dipisah tanda baca, atau nama yang tidak dikenal
         for texts in (("oleh", "Pemerintah,", "pemerintah", "daerah"), ("Nusa", "Lembongan", "Lembongan")):
             self.assertEqual(self._spacing(*texts), [], texts)
+
+
+class RecallV26Test(unittest.TestCase):
+    """Typo satu huruf yang di V2 terlewat (eval/nonword): skor fuzzy < 88, kata berimbuhan, stem, kata pendek."""
+
+    setUpClass = classmethod(KosakataV2Test.setUpClass.__func__)
+    classify = KosakataV2Test.classify
+    _document = KosakataV2Test._document
+
+    def assertTypo(self, raw_word, suggestion, **kwargs):
+        result = self.classify(raw_word, **kwargs)
+        self.assertIsNotNone(result, raw_word)
+        self.assertEqual((result["category"], result["suggestion"]), ("TYPO", suggestion), raw_word)
+        self.assertIn(result["status"], ("HIGH", "REVIEW"), raw_word)
+        return result
+
+    def test_substitusi_kata_5_sampai_8_huruf(self):
+        # fuzz.ratio satu substitusi: 83,3 (6 huruf), 87,5 (8 huruf), di bawah REVIEW_THRESHOLD.
+        for word, suggestion in (("dengsn", "dengan"), ("bebetapa", "beberapa")):
+            self.assertEqual(self.assertTypo(word, suggestion)["status"], "REVIEW")
+        # Saran yang bukan kata umum harus dipakai di dokumen yang sama.
+        self.assertIsNone(self.classify("pejaknya"))
+        words, categories = self._document("utang", "pejaknya", "pajaknya")
+        self.assertTypo("pejaknya", "pajaknya", words=words, index=1, categories=categories)
+
+    def test_transposisi_kata_pendek(self):
+        for word, suggestion in (("adlaah", "adalah"), ("dlaam", "dalam")):
+            self.assertTypo(word, suggestion)
+
+    def test_typo_kata_berimbuhan_korpus(self):
+        # Bentuk berimbuhan tidak ada di KBBI; sarannya dari leksikon korpus.
+        for word, suggestion in (("dilakukn", "dilakukan"), ("diteetapkan", "ditetapkan"),
+                                 ("diperkirakaxn", "diperkirakan")):
+            self.assertTypo(word, suggestion)
+
+    def test_lolos_stemmer_tetapi_tidak_lazim_di_korpus(self):
+        for word, suggestion in (("memberikn", "memberikan"), ("seperi", "seperti"),
+                                 ("transpotasi", "transportasi"), ("dangan", "dengan"), ("pemeritah", "pemerintah")):
+            self.assertTypo(word, suggestion)
+
+    def test_kata_pendek(self):
+        for word, suggestion in (("yng", "yang"), ("untk", "untuk"), ("atua", "atau"), ("Dcsa", "desa")):
+            self.assertTypo(word, suggestion)
+
+    def test_judul_kapital(self):
+        self.assertTypo("TENTNG", "tentang")
+
+    def test_kata_sah_tidak_ditandai(self):
+        for word in ("dll", "tsb", "BPK", "PIPPA", "xvi", "tegasnya", "dipasarkan", "sedalam",
+                     "kejuangan", "fasa", "warganegara", "di.daerah"):
+            self.assertIsNone(self.classify(word), word)
+
+    def test_aturan_v3_mati_di_ejaan_lama_dan_ocr(self):
+        for word in ("dengsn", "memberikn", "yng"):
+            self.assertIsNone(self.classify(word, historical_era=True), word)
+            self.assertIsNone(self.classify(word, ocr_page=True), word)
+
+    def test_konteks_non_typo(self):
+        words, categories = self._document("go", '"public"')
+        self.assertIsNone(self.classify('"public"', words, 1, categories))
+        words, categories = self._document("Kabupaten", "Hajati")
+        self.assertIsNone(self.classify("Hajati", words, 1, categories))
+        # Token yang berulang di dokumen lebih mungkin istilah/nama daripada typo.
+        words, categories = self._document("utang", "pejaknya", counts={"utang": 1, "pejaknya": 5})
+        self.assertIsNone(self.classify("pejaknya", words, 1, categories))
+
+    def test_kolam_saran(self):
+        pool = self.categories["suggestion_set"]
+        self.assertIn("dilakukan", pool)
+        for token in ("peratuan", "didaerah", "warga-negara"):  # typo korpus, kata depan serangkai, berhubung
+            self.assertNotIn(token, pool, token)
+        self.assertIn("ketentuan-ketentuan", self.categories["suggestion_list_hyphen"])
+
+
+class RealWordTest(unittest.TestCase):
+    """Typo yang berupa kata sah (REAL_WORD, n-gram korpus; eval/realword)."""
+
+    setUpClass = classmethod(KosakataV2Test.setUpClass.__func__)
+
+    def detect(self, sentence, **extra):
+        words = [_word(t, word=i) for i, t in enumerate(sentence.split())]
+        categories = {**self.categories, **extra}
+        return [(c.original_word, c.suggestion) for c in td.detect_real_word(words, 1, "x.pdf", categories)]
+
+    def test_model_dimuat(self):
+        model = self.categories["realword"]
+        self.assertIsNotNone(model)
+        self.assertIn("kepada", model.partners["kepala"])
+
+    def test_kata_sah_salah_konteks(self):
+        for sentence, expected in (
+            ("belanja desa uang diatur dengan peraturan", ("uang", "yang")),
+            ("disampaikan kepala Menteri", ("kepala", "kepada")),
+            ("lebih lanjut mengenal tata cara", ("mengenal", "mengenai")),
+            ("berlaku surat sejak tanggal", ("surat", "surut")),
+        ):
+            self.assertEqual(self.detect(sentence), [expected], sentence)
+
+    def test_kalimat_benar_tidak_ditandai(self):
+        for sentence in ("ketentuan lebih lanjut mengenai pengawasan", "Pemerintah Daerah wajib menyusun rencana",
+                         "dilaksanakan sesuai dengan peraturan perundang-undangan"):
+            self.assertEqual(self.detect(sentence), [], sentence)
+
+    def test_kolokasi_berulang_di_dokumen_dilewati(self):
+        sentence = "dalam bentuk uang sesuai dengan"
+        self.assertEqual(self.detect(sentence), [("uang", "yang")])
+        bigrams = td.Counter({("bentuk", "uang"): 2})
+        self.assertEqual(self.detect(sentence, document_bigrams=bigrams), [])
+
+    def test_singkatan_dan_rangkaian_kapital_dilewati(self):
+        self.assertEqual(self.detect("disampaikan Kepala Menteri"), [])
+        self.assertEqual(self.detect("persetujuan DPRD atas pembiayaan"), [])
+
+    def test_pasangan_dikecualikan(self):
+        partners = self.categories["realword"].partners
+        self.assertNotIn("ditetapkan", partners.get("diterapkan", []))  # sama-sama sah
+        self.assertNotIn("izin", partners.get("ijin", []))  # varian ejaan
 
 
 class EnglishTest(unittest.TestCase):
@@ -971,6 +1084,31 @@ class MetadataTest(unittest.TestCase):
         header, body = td._note_lines(next(c for c in candidates if c.field_label == "Nomor"))
         self.assertEqual((header, body), ("IDENTITAS: Nomor", "10"))
 
+    def test_scan_tanpa_teks_satu_keterangan(self):  # UU 6/1997: 32 halaman gambar, 0 karakter
+        fields = td.detect_metadata([], page_total=3)
+        missing = [f for f in fields if f.category == td.METADATA_MISSING and f.status == "REVIEW"]
+        self.assertTrue(missing)
+        self.assertTrue(all(f.detail == td.IMAGE_ONLY_DETAIL for f in missing))
+        candidates = td.metadata_candidates(fields, "x.pdf")
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual((candidates[0].field_label, candidates[0].detail), ("Metadata", td.IMAGE_ONLY_DETAIL))
+
+    def test_sebagian_halaman_gambar(self):  # judul terbaca, blok tanda tangan di halaman gambar
+        pages = [_page_from_lines(1, _TITLE_LINES)]
+        fields = {f.field: f for f in td.detect_metadata(pages, page_total=3)}
+        self.assertEqual(fields["nomor"].value, "10")
+        self.assertEqual(fields["tanggal_penetapan"].status, "REVIEW")
+        self.assertIn("halaman gambar tanpa teks", fields["tanggal_penetapan"].detail)
+        self.assertIn("hal. 2, 3", fields["tanggal_penetapan"].detail)
+        candidates = td.metadata_candidates(list(fields.values()), "x.pdf")
+        self.assertGreater(len([c for c in candidates if c.category == td.METADATA_MISSING]), 1)
+
+    def test_alasan_spesifik_tetap_menang(self):  # placeholder tanda tangan elektronik
+        pages = [_page_from_lines(1, _TITLE_LINES + ["Ditetapkan di Jakarta", "pada tanggal Д",
+                                                     "PRESIDEN REPUBLIK INDONESIA,", "ttd", "JOKO WIDODO"])]
+        fields = {f.field: f for f in td.detect_metadata(pages, page_total=2)}
+        self.assertIn("tanpa tanggal", fields["tanggal_penetapan"].detail)
+
 
 class MetadataDocumentTest(unittest.TestCase):
     """Metadata dari PDF nyata di input/ (nilai diverifikasi manual)."""
@@ -1057,6 +1195,191 @@ class MetadataDocumentTest(unittest.TestCase):
                 "nomor_ln": "41", "tahun_pengundangan": "2022", "nomor_tln": "6766",
             },
         )
+
+
+class SuggestionIndexTest(unittest.TestCase):
+    """V2.8 tahap 1: indeks symmetric delete menggantikan pemindaian seluruh kolam saran."""
+
+    setUpClass = classmethod(TypoDetectorTest.setUpClass.__func__)
+    classify = TypoDetectorTest.classify
+
+    TYPOS = (
+        "dilakukn", "pemerintahh", "penyelengaraan", "pembanngunan", "ekslusif", "sebagairnana", "indonsia",
+        "kewengan", "perudnangan", "pertanggungjwaban", "melaksankan", "keuagan",
+    )
+
+    def test_indeks_menemukan_semua_kata_berjarak_dua(self):
+        words = self.categories["suggestion_list_hyphen"]
+        index = self.categories["suggestion_index"]
+        for token in self.TYPOS:
+            expected = {w for w in words if td.OSA.distance(token, w, score_cutoff=2) <= 2}
+            self.assertEqual({w for w, _ in index.lookup(token)}, expected, token)
+
+    def test_skor_tertinggi_sama_dengan_pemindaian_penuh(self):
+        words, allowed = self.categories["suggestion_list"], self.categories["suggestion_set"]
+        for token in self.TYPOS + ("dipersuahaanperusahaan",):
+            full = td.process.extractOne(token, words, scorer=td.fuzz.ratio)[1]
+            best, _ = td._suggestion_matches(token, words, self.categories["suggestion_index"], allowed, self.categories)
+            if full >= td.REVIEW_THRESHOLD:
+                self.assertAlmostEqual(best, full, msg=token)
+            else:
+                self.assertLess(best, td.REVIEW_THRESHOLD, token)
+
+    def test_saran_mengikuti_frekuensi_korpus(self):
+        self.assertEqual(self.classify("myasarakat")["suggestion"], "masyarakat")
+
+    def test_token_pendek_dan_kosong_tidak_error(self):
+        for token in ("", "a", "zz", "qqqqqqqqqqqqqqqqqqqq"):
+            self.assertIsInstance(self.categories["suggestion_index"].lookup(token), list)
+
+
+class RareKbbiTest(unittest.TestCase):
+    """V2.8 tahap 2: typo yang kebetulan sama dengan entri KBBI yang tidak pernah dipakai di korpus."""
+
+    setUpClass = classmethod(TypoDetectorTest.setUpClass.__func__)
+    classify = TypoDetectorTest.classify
+
+    def test_entri_kbbi_langka_ditandai_review(self):
+        for typo, expected in (("berlau", "berlaku"), ("entang", "tentang")):
+            self.assertIn(typo, self.dict_set)
+            result = self.classify(typo)
+            self.assertIsNotNone(result, typo)
+            self.assertEqual((result["suggestion"], result["status"], result["category"]), (expected, "REVIEW", "TYPO"))
+
+    def test_kata_langka_terdaftar_dan_kata_lazim_tetap_sah(self):
+        for word in ("senang", "penyusuan", "rerata", "bahas", "minuta", "pembayaran", "angsa"):
+            self.assertIsNone(self.classify(word), word)
+
+    def test_dimatikan_di_luar_jenis_korpus(self):
+        categories = {**self.categories, "check_rare_kbbi": False}
+        self.assertIsNone(td.classify_word("berlau", self.dict_set, self.dict_list, self.stemmer, categories))
+
+    def test_jenis_dibaca_dari_metadata(self):
+        for judul, flagged in (("PERATURAN PEMERINTAH", True), ("PERATURAN MENTERI PERDAGANGAN", False)):
+            doc = td.fitz.open()
+            page = doc.new_page()
+            for i, text in enumerate((
+                f"{judul} REPUBLIK INDONESIA", "NOMOR 1 TAHUN 2000", "TENTANG", "PAJAK DAERAH",
+                "Peraturan ini mulai berlau pada tanggal diundangkan.",
+            )):
+                page.insert_text((72, 100 + 24 * i), text, fontsize=11)
+            analysis = td.analyze_pdf(
+                doc, Path("uji.pdf"), self.dict_set, self.dict_list, self.stemmer, self.categories, ocr_enabled=False
+            )
+            self.assertEqual("berlau" in [c.original_word for c in analysis.candidates], flagged, judul)
+
+
+class RetypedOldDocumentTest(unittest.TestCase):
+    """V2.8 tahap 3: dokumen pra-1972 yang sudah diketik ulang dengan EYD diperiksa seperti dokumen modern."""
+
+    setUpClass = classmethod(TypoDetectorTest.setUpClass.__func__)
+    classify = TypoDetectorTest.classify
+
+    def test_aturan_typo_lemah_berlaku(self):
+        for typo, expected in (("dengsn", "dengan"), ("yag", "yang"), ("seperi", "seperti"), ("negarra", "negara")):
+            result = self.classify(typo, historical_era=True, historical_document=False)
+            self.assertIsNotNone(result, typo)
+            self.assertEqual((result["suggestion"], result["category"]), (expected, "TYPO"), typo)
+
+    def test_dokumen_asli_berejaan_lama_tidak_berubah(self):
+        for typo in ("dengsn", "yag", "seperi"):
+            self.assertIsNone(self.classify(typo, historical_era=True, historical_document=True), typo)
+            self.assertIsNone(self.classify(typo, historical_era=True), typo)
+
+    def test_ejaan_lama_bukan_typo(self):
+        for word, modern in (("fihak", "pihak"), ("anggauta", "anggota"), ("fungsionil", "fungsional"), ("effektif", "efektif")):
+            result = self.classify(word, historical_era=True, historical_document=False)
+            self.assertEqual((result["suggestion"], result["category"]), (modern, "HISTORICAL_SPELLING"), word)
+        self.assertFalse(self.classify("fihak")["highlight"])
+
+    def test_akhiran_produktif_sah(self):
+        for word in ("laporkan", "hubungkan", "kakinya"):
+            self.assertIsNone(self.classify(word), word)
+        self.assertEqual(self.classify("demikan")["suggestion"], "demikian")
+
+
+class ParallelOcrTest(unittest.TestCase):
+    """V2.8 tahap 4: Tesseract paralel per halaman, urutan dan hasil sama dengan pemrosesan berurutan."""
+
+    setUpClass = classmethod(TypoDetectorTest.setUpClass.__func__)
+
+    def setUp(self):
+        self._saved = td.ocr_image, td.OCR_WORKERS
+        self.calls = []
+
+    def tearDown(self):
+        td.ocr_image, td.OCR_WORKERS = self._saved
+
+    def _document(self, pages=9):
+        doc = td.fitz.open()
+        for number in range(pages):
+            page = doc.new_page(width=100 + number, height=100)  # lebar = penanda halaman
+            if number == 3:
+                page.insert_text((5, 50), "halaman ini berteks asli tanpa pindaian", fontsize=5)
+        return doc
+
+    def _fake_ocr(self, image, zoom, lang):
+        number = round(image.width / zoom) - 100
+        self.calls.append(number)
+        time.sleep(0.02 * (number % 3))  # selesai tidak berurutan
+        if number == 5:
+            raise RuntimeError("OCR gagal")
+        return [_word(f"halaman{number}")]
+
+    def _extract(self, doc, workers, ocr_pages=None, progress=None):
+        td.ocr_image, td.OCR_WORKERS = self._fake_ocr, workers
+        return td._extract_pages(
+            doc, "x.pdf", self.dict_set, self.stemmer, self.categories, False, True, progress, ocr_pages
+        )
+
+    def test_urutan_dan_hasil_sama_dengan_berurutan(self):
+        doc = self._document()
+        sequential, parallel = self._extract(doc, 1), self._extract(doc, 4)
+        self.assertEqual(sequential, parallel)
+        self.assertEqual([number for number, _, _ in parallel], list(range(1, 10)))
+        self.assertEqual([source for _, _, source in parallel], ["ocr"] * 3 + ["native"] + ["ocr"] * 5)
+        self.assertEqual(parallel[5][1], [])  # OCR gagal = halaman kosong, bukan error
+
+    def test_progres_tidak_pernah_mundur(self):
+        seen = []
+        self._extract(self._document(), 3, progress=lambda stage, done, total, note: seen.append((done, total)))
+        self.assertEqual(seen, sorted(seen))
+        self.assertEqual(seen[-1], (9, 9))
+
+    def test_hasil_ocr_dipakai_ulang(self):
+        doc, cache = self._document(), {}
+        first = self._extract(doc, 3, cache)
+        self.assertEqual(sorted(cache), [1, 2, 3, 5, 7, 8, 9])
+        first[0][1][0]["text"] = "diubah"  # perbaikan encoding mengubah kata di tempat
+        self.calls.clear()
+        second = self._extract(doc, 3, cache)
+        self.assertEqual(self.calls, [5])  # hanya halaman yang tadi gagal
+        self.assertEqual(second[0][1][0]["text"], "halaman0")
+
+
+class OcrCacheTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location("typo_check_api", ROOT / "api" / "check.py")
+        cls.check = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.check)
+
+    def test_sekali_ambil(self):
+        cache = self.check.OcrCache()
+        cache.put(b"a", {1: [_word("satu")]})
+        self.assertEqual(cache.take(b"b"), {})
+        self.assertEqual(cache.take(b"a"), {1: [_word("satu")]})
+        self.assertEqual(cache.take(b"a"), {})
+
+    def test_batas_halaman_dan_umur(self):
+        cache = self.check.OcrCache(max_pages=2)
+        for key in (b"a", b"b", b"c"):
+            cache.put(key, {1: [_word("x")]})
+        self.assertEqual(cache.take(b"a"), {})
+        self.assertTrue(cache.take(b"c"))
+        expired = self.check.OcrCache(max_age=-1)
+        expired.put(b"a", {1: [_word("x")]})
+        self.assertEqual(expired.take(b"a"), {})
 
 
 if __name__ == "__main__":

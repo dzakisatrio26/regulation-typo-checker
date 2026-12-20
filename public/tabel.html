@@ -1,0 +1,1456 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Perapih Tabel PDF</title>
+<link rel="icon" href="data:,">
+<script>
+/* Light/dark mode shared by index.html, typo.html, tabel.html: saved choice, else the system setting. */
+(function(){
+  var KEY = "alatVerifikator.theme", root = document.documentElement;
+  var mq = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+  function saved(){ try{ return localStorage.getItem(KEY); }catch(e){ return null; } }
+  function apply(t){ root.setAttribute("data-theme", t === "dark" ? "dark" : "light"); }
+  apply(saved() || (mq && mq.matches ? "dark" : "light"));
+  if (mq && mq.addEventListener) mq.addEventListener("change", function(e){ if (!saved()) apply(e.matches ? "dark" : "light"); });
+  document.addEventListener("click", function(e){
+    if (!e.target.closest || !e.target.closest(".theme-btn")) return;
+    var t = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
+    apply(t); try{ localStorage.setItem(KEY, t); }catch(err){}
+  });
+})();
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<style>
+  /* light = original Perapih Tabel colours, dark = Typo Checker dark palette */
+  :root{color-scheme:light;--bg:#f4f5f7;--card:#fff;--ink:#1d2330;--ink2:#344054;--mute:#5d6676;--line:#e1e4ea;--ctl:#d3d8e0;--ctlh:#9aa3b2;--btn:#fff;--btnh:#fafbfc;--soft:#eef0f4;--dash:#c4c9d2;
+    --hintbg:#f7f9ff;--viewer:#e6e8ec;--toolsbg:#fafbfc;--codebg:#f2f4f7;--h4:#475467;--acc:#1f5eff;--acc2:#e8eeff;--acctext:#fff;--ok:#127a4a;--okbg:#e9f7ef;--warn:#9a3d00;--warnbg:#fff4e5;--green:#0f8a4f;--red:#e0262b;--sel:#d6e3ff;--theme-hover:#eef0f4}
+  :root[data-theme="dark"]{color-scheme:dark;--bg:#14171d;--card:#1d2129;--ink:#e7eaf0;--ink2:#c9cfda;--mute:#a0a8b6;--line:#343a46;--ctl:#3d4452;--ctlh:#5b6475;--btn:#252a34;--btnh:#2c323e;--soft:#252a34;--dash:#4a5160;
+    --hintbg:#1a2233;--viewer:#0f1216;--toolsbg:#191d24;--codebg:#252a34;--h4:#a0a8b6;--acc:#6f9bff;--acc2:#24304a;--acctext:#0d1220;--ok:#8ad9ab;--okbg:#16301f;--warn:#ffd98a;--warnbg:#3a3017;--green:#2fa56c;--red:#e5484d;--theme-hover:#252a34}
+  *{box-sizing:border-box}
+  [hidden]{display:none !important}
+  body{margin:0;font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+  header{padding:0 18px;min-height:48px;background:var(--card);border-bottom:1px solid var(--line);display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+  /* tool switcher, shared look with index.html and typo.html */
+  .suite{display:flex;align-items:stretch;gap:4px;align-self:stretch}
+  .suite-brand{display:flex;align-items:center;font-weight:700;font-size:15px;color:var(--ink);text-decoration:none;margin-right:14px}
+  .suite-tab{display:flex;align-items:center;padding:0 12px;font-size:14px;color:var(--mute);text-decoration:none;border-bottom:3px solid transparent;margin-bottom:-1px}
+  .suite-tab:hover{color:var(--ink)}
+  .suite-tab.on{color:var(--acc);border-bottom-color:var(--acc);font-weight:600}
+  .theme-btn { display: inline-grid; place-items: center; width: 34px; height: 34px; padding: 0; border-radius: 8px; border: 1px solid transparent; background: transparent; color: inherit; cursor: pointer; align-self: center; }
+  .theme-btn:hover { background: var(--theme-hover); }
+  .theme-btn svg { width: 18px; height: 18px; }
+  .theme-btn .sun, [data-theme="dark"] .theme-btn .moon { display: none; }
+  [data-theme="dark"] .theme-btn .sun { display: block; }
+  .grow{flex:1}
+  button,select,input{font:inherit;color:inherit}
+  button{border:1px solid var(--ctl);background:var(--btn);border-radius:7px;padding:5px 11px;cursor:pointer;white-space:nowrap}
+  button:hover:not(:disabled){border-color:var(--ctlh);background:var(--btnh)}
+  button.primary{background:var(--acc);border-color:var(--acc);color:var(--acctext);font-weight:600}
+  button.primary:hover:not(:disabled){filter:brightness(1.08);background:var(--acc)}
+  button.big{font-size:16px;padding:9px 22px}
+  button:disabled{opacity:.4;cursor:default}
+  .ver{position:relative;font-size:12px;padding:2px 9px;border-radius:99px;background:var(--acc2);color:var(--acc);border-color:transparent;font-weight:600}
+  .ver .dot{position:absolute;top:-2px;right:-2px;width:9px;height:9px;border-radius:50%;background:var(--red);border:2px solid var(--card)}
+  .pill{font-size:12px;padding:2px 9px;border-radius:99px;background:var(--soft);color:var(--ink2);max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  /* start screen */
+  .drop{margin:36px auto 18px;max-width:680px;border:2px dashed var(--dash);border-radius:14px;background:var(--card);padding:44px 24px;text-align:center}
+  .drop.over{border-color:var(--acc);background:var(--acc2)}
+  .drop h2{margin:0 0 6px;font-size:19px}
+  .drop p{color:var(--mute);margin:6px 0 16px}
+  @media (max-width:720px){.drop{margin:24px 16px}}
+  /* app */
+  main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);gap:14px;padding:14px}
+  @media (max-width:1050px){main{grid-template-columns:1fr}}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;min-width:0;display:flex;flex-direction:column}
+  .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:9px 12px;border-bottom:1px solid var(--line)}
+  .bar .sep{width:1px;height:22px;background:var(--line)}
+  .bar input[type=number]{width:56px;padding:4px 6px;border:1px solid var(--ctl);background:var(--btn);border-radius:6px}
+  .bar input[type=search]{width:170px;padding:4px 8px;border:1px solid var(--ctl);background:var(--btn);border-radius:6px}
+  .seg{display:inline-flex;border:1px solid var(--ctl);border-radius:7px;overflow:hidden}
+  .seg button{border:0;border-radius:0;padding:4px 10px}
+  .seg button.on{background:var(--acc2);color:var(--acc);font-weight:600}
+  .hint{padding:9px 12px;font-size:13px;color:var(--ink2);background:var(--hintbg);border-bottom:1px solid var(--line)}
+  .hint.warn{background:var(--warnbg);color:var(--warn)}
+  .hint a{color:var(--acc);cursor:pointer;text-decoration:underline}
+  .canvasWrap{position:relative;overflow:auto;height:calc(100vh - 205px);min-height:420px;background:var(--viewer);padding:12px}
+  .stack{position:relative;display:inline-block;box-shadow:0 1px 4px rgba(0,0,0,.2)}
+  #pdfc{display:block;background:#fff}
+  #ov{position:absolute;left:0;top:0;cursor:crosshair;touch-action:none}
+  /* panel */
+  .stepper{display:flex;gap:6px;list-style:none;margin:0;padding:10px 12px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+  .stepper li{flex:1;min-width:120px;display:flex;align-items:center;gap:7px;font-size:13px;color:var(--mute);padding:5px 8px;border-radius:8px}
+  .stepper li .n{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--line);color:var(--mute);font-size:12px;font-weight:700;flex:none}
+  .stepper li.on{background:var(--acc2);color:var(--acc);font-weight:600}
+  .stepper li.on .n{background:var(--acc);color:var(--acctext)}
+  .stepper li.done .n{background:var(--green);color:#fff}
+  #status{padding:9px 12px;font-size:13px;min-height:38px;border-bottom:1px solid var(--line)}
+  #status.ok{color:var(--ok);background:var(--okbg)} #status.warn{color:var(--warn);background:var(--warnbg)}
+  #status a{margin-left:6px;color:var(--acc);cursor:pointer;text-decoration:underline;white-space:nowrap}
+  .tools{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--toolsbg)}
+  .tools button{font-size:13px;padding:4px 9px}
+  .tools .sep{width:1px;height:20px;background:var(--line)}
+  .selhint{font-size:12px;color:var(--mute);padding:5px 12px 0}
+  .previewWrap{overflow:auto;flex:1;min-height:220px;max-height:calc(100vh - 420px);padding:10px 12px 14px}
+  .empty{color:var(--mute);text-align:center;padding:46px 14px;line-height:1.6}
+  table#prev{border-collapse:collapse;font-family:"Times New Roman",Times,serif;font-size:14px;table-layout:fixed;background:#fff;color:#1d2330;user-select:none}
+  #prev td{border:1px solid #6b7280;padding:3px 6px;vertical-align:top;overflow-wrap:anywhere;cursor:cell}
+  #prev.noborder td{border:1px dashed #c9ced6}
+  #prev tr.head td{font-weight:bold;background:#f3f5f9;vertical-align:middle}
+  #prev td.sel{background:var(--sel) !important}
+  #prev td.ed{outline:2px solid var(--acc);outline-offset:-2px;background:#fffef2 !important;cursor:text;user-select:text}
+  .copybar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:12px;border-top:1px solid var(--line)}
+  .copyhelp{font-size:13px;color:var(--mute);max-width:260px}
+  kbd{font:12px ui-monospace,Consolas,monospace;border:1px solid var(--ctl);border-bottom-width:2px;border-radius:4px;padding:0 4px;background:var(--btn)}
+  details{border-top:1px solid var(--line);padding:9px 12px;font-size:13px;color:var(--ink2)}
+  details summary{cursor:pointer;font-weight:600;color:var(--ink)}
+  details .row{display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin-top:9px}
+  details li{margin:4px 0}
+  .opt{display:inline-flex;align-items:center;gap:6px}
+  .opt input[type=range]{width:120px}
+  .sr{position:fixed;left:-9999px;top:0}
+  /* release notes */
+  dialog{border:0;border-radius:14px;padding:0;background:var(--card);color:var(--ink);width:min(760px,94vw);max-height:86vh;box-shadow:0 18px 50px rgba(0,0,0,.25)}
+  dialog::backdrop{background:rgba(20,24,33,.45)}
+  .dlgHead{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--card)}
+  .dlgHead h2{margin:0;font-size:17px}
+  .dlgBody{padding:6px 22px 22px;overflow:auto;max-height:calc(86vh - 60px)}
+  .rel{border-bottom:1px solid var(--line);padding:12px 0}
+  .rel:last-child{border-bottom:0}
+  .rel h3{margin:6px 0 2px;font-size:16px}
+  .rel .meta{font-size:12px;color:var(--mute)}
+  .rel h4{margin:12px 0 4px;font-size:13px;text-transform:uppercase;letter-spacing:.03em;color:var(--h4)}
+  .rel ul{margin:4px 0;padding-left:20px}
+  .rel li{margin:3px 0}
+  .rel code{font:12.5px ui-monospace,Consolas,monospace;background:var(--codebg);border-radius:4px;padding:0 4px}
+  .rel .new{font-size:11px;font-weight:700;color:#fff;background:var(--red);border-radius:99px;padding:1px 7px;margin-left:6px;vertical-align:2px}
+</style>
+</head>
+<body>
+<header>
+  <nav class="suite" aria-label="Pilih alat">
+    <a class="suite-brand" href="index.html">Alat Verifikator</a>
+    <a class="suite-tab" href="typo.html">Typo Checker</a>
+    <a class="suite-tab on" href="tabel.html" aria-current="page">Perapih Tabel</a>
+  </nav>
+  <button id="verBtn" class="ver" title="Lihat catatan rilis (riwayat pembaruan)"><span id="verTxt">V?</span><span class="dot" id="verDot" hidden></span></button>
+  <span class="grow"></span>
+  <span id="fname" class="pill" hidden></span>
+  <button id="btnOpen2" hidden>Buka PDF lain</button>
+  <button class="theme-btn" type="button" title="Ganti mode terang/gelap" aria-label="Ganti mode terang/gelap"><svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg><svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
+</header>
+
+<div id="dropView">
+  <div class="drop" id="drop">
+    <h2>Letakkan file PDF peraturan di sini</h2>
+    <p>atau</p>
+    <button class="primary big" id="btnOpen">Pilih file PDF…</button>
+    <input type="file" id="file" accept="application/pdf,.pdf" hidden>
+  </div>
+</div>
+
+<main id="app" hidden>
+  <section class="card viewer">
+    <div class="bar">
+      <button id="prevP" title="Halaman sebelumnya">◀</button>
+      <span>Hal. <input type="number" id="pageIn" min="1" value="1"> / <span id="pageN">1</span></span>
+      <button id="nextP" title="Halaman berikutnya">▶</button>
+      <span class="sep"></span>
+      <button id="zoomOut" title="Perkecil">−</button>
+      <span id="zoomLbl">100%</span>
+      <button id="zoomIn" title="Perbesar">+</button>
+      <span class="sep"></span>
+      <form id="searchForm" style="display:flex;gap:6px;margin:0">
+        <input type="search" id="q" placeholder="Cari teks di PDF…">
+        <button type="submit">Cari</button>
+      </form>
+    </div>
+    <div class="bar">
+      <button id="prevTab" title="Cari halaman sebelumnya yang berisi tabel bergaris">◀ Tabel sebelumnya</button>
+      <button id="nextTab" title="Cari halaman berikutnya yang berisi tabel bergaris">Tabel berikutnya ▶</button>
+      <button id="selAll" title="Ambil seluruh isi halaman sebagai tabel">Seluruh halaman</button>
+      <span class="grow"></span>
+      <span id="lineTools" hidden style="display:inline-flex;gap:6px;align-items:center">
+        <span style="font-size:13px;color:var(--mute)">Ubah garis:</span>
+        <span class="seg"><button id="lmCol" class="on" title="Klik di dalam kotak biru untuk menambah/menghapus garis kolom">┃ Kolom</button><button id="lmRow" title="Klik di dalam kotak biru untuk menambah/menghapus garis baris">━ Baris</button></span>
+        <button id="resetLines" title="Buang perubahan garis, kembali ke hasil deteksi otomatis">Garis otomatis</button>
+      </span>
+    </div>
+    <div class="hint" id="hint">Memuat…</div>
+    <div class="canvasWrap" id="wrap"><div class="stack"><canvas id="pdfc"></canvas><canvas id="ov"></canvas></div></div>
+  </section>
+
+  <section class="card panel">
+    <ol class="stepper">
+      <li id="st1" class="on"><span class="n">1</span>Pilih tabel di PDF</li>
+      <li id="st2"><span class="n">2</span>Periksa &amp; rapikan</li>
+      <li id="st3"><span class="n">3</span>Salin &amp; tempel</li>
+    </ol>
+    <div id="status" role="status"></div>
+    <div class="tools" id="tools">
+      <button data-op="merge" title="Gabungkan sel-sel yang dipilih menjadi satu sel">⊞ Merge Cells</button>
+      <button data-op="split" title="Pisahkan sel gabungan yang dipilih menjadi sel-sel biasa">⊟ Split Cells</button>
+      <button data-op="mergeRows" title="Satukan isi baris-baris yang dipilih menjadi satu baris (untuk teks yang terpotong ke baris baru)">⇊ Merge Rows</button>
+      <span class="sep"></span>
+      <button data-op="addRow" title="Sisipkan baris kosong di bawah pilihan">＋ Insert Row</button>
+      <button data-op="addCol" title="Sisipkan kolom kosong di kanan pilihan">＋ Insert Column</button>
+      <button data-op="delRow" title="Hapus baris yang dipilih">✕ Delete Row</button>
+      <button data-op="delCol" title="Hapus kolom yang dipilih">✕ Delete Column</button>
+      <button data-op="head" title="Jadikan baris teratas sampai baris pilihan sebagai baris judul (tebal)">Header Row</button>
+      <span class="grow"></span>
+      <button data-op="undo" title="Batalkan langkah terakhir (Ctrl+Z)">↶ Undo</button>
+      <button data-op="redo" title="Ulangi langkah yang dibatalkan (Ctrl+Y)">↷ Redo</button>
+    </div>
+    <div class="selhint" id="selHint">Klik/seret untuk memilih sel · klik dua kali untuk mengubah isi.</div>
+    <div class="previewWrap" id="pw">
+      <div class="empty" id="emptyMsg">Belum ada tabel.<br>Klik <b>kotak hijau</b> pada PDF untuk mengambil tabel,<br>atau seret kotak di sekeliling tabel.</div>
+      <table id="prev" hidden></table>
+    </div>
+    <div class="copybar">
+      <button class="primary big" id="copyHtml" disabled>Copy Table</button>
+      <div class="copyhelp">Lalu klik di dokumen OnlyOffice atau Word dan tekan <kbd>Ctrl</kbd>+<kbd>V</kbd>.</div>
+      <span class="grow"></span>
+      <button id="appendBtn" disabled title="Tabel berlanjut ke halaman berikutnya: baris dari halaman lain akan ditambahkan di bawah tabel ini">＋ Tabel bersambung</button>
+      <button id="newBtn" disabled title="Kosongkan tabel dan mulai dari awal">Mulai tabel baru</button>
+    </div>
+    <details id="fmtBox">
+      <summary>Tampilan hasil tempel</summary>
+      <div class="row">
+        <label class="opt"><input type="checkbox" id="borders" checked> Garis tabel</label>
+        <label class="opt"><input type="checkbox" id="bold" checked> Baris judul tebal</label>
+        <label class="opt">Huruf
+          <select id="font">
+            <option value="Times New Roman" selected>Times New Roman</option>
+            <option value="Arial">Arial</option>
+            <option value="Bookman Old Style">Bookman Old Style</option>
+            <option value="">Ikuti dokumen</option>
+          </select>
+        </label>
+        <label class="opt">Ukuran
+          <select id="fsize">
+            <option value="10">10</option><option value="11">11</option><option value="12" selected>12</option><option value="">Ikuti dokumen</option>
+          </select>
+        </label>
+        <button id="copyTsv" title="Teks dipisah Tab — untuk Excel/Sheets, atau fitur 'Konversi teks ke tabel'">Copy as Text (Tab)</button>
+      </div>
+    </details>
+    <details>
+      <summary>Pengaturan deteksi lanjutan</summary>
+      <div class="row">
+        <label class="opt" title="Matikan jika garis di PDF bukan garis tabel (mis. garis hiasan)"><input type="checkbox" id="useRul" checked> Pakai garis tabel dari PDF</label>
+        <label class="opt" title="Untuk tabel tanpa garis: jarak minimum antar-teks (dalam ukuran huruf) yang dianggap pemisah kolom. Kecilkan jika kolom tergabung, besarkan jika kolom terpecah.">Jarak pemisah kolom <input type="range" id="gap" min="0.3" max="3" step="0.1" value="0.8"><b id="gapV">0.8</b></label>
+        <label class="opt" title="Untuk tabel tanpa garis baris: baris teks yang kolom pertamanya kosong digabung ke baris di atasnya">Satukan baris terbungkus
+          <select id="contMode"><option value="auto" selected>Otomatis</option><option value="on">Selalu</option><option value="off">Jangan</option></select>
+        </label>
+      </div>
+    </details>
+    <details>
+      <summary>Bantuan</summary>
+      <ul>
+        <li><b>Kotak hijau</b> di PDF = tabel bergaris yang ditemukan otomatis. Klik untuk mengambilnya. Tabel tanpa garis: seret kotak di sekelilingnya.</li>
+        <li><b>Garis merah</b> = batas kolom, <b>garis biru</b> = batas baris. Kalau salah, pilih <i>Ubah garis: Kolom/Baris</i>, lalu klik di dalam kotak biru untuk menambah garis, atau klik garis untuk menghapusnya.</li>
+        <li><b>Judul yang membawahi beberapa kolom</b> (mis. “Tahun 2010”): pilih sel-selnya di pratinjau, lalu klik <i>Merge Cells</i>.</li>
+        <li><b>Isi sel terpotong ke beberapa baris?</b> Pilih baris-barisnya lalu klik <i>Merge Rows</i>.</li>
+        <li><b>Tabel bersambung ke halaman berikutnya:</b> klik <i>＋ Tabel bersambung</i>, lalu klik tabel lanjutannya. Judul tabel yang berulang dihapus otomatis.</li>
+        <li>Salah langkah? Klik <i>Undo</i> atau tekan Ctrl+Z.</li>
+        <li>Hasil tempel tidak bergaris? Pastikan <i>Garis tabel</i> dicentang di “Tampilan hasil tempel”.</li>
+        <li>Hanya untuk PDF yang teksnya bisa diblok/disalin. PDF hasil pindaian (gambar) belum didukung.</li>
+        <li>Jika tombol salin diblokir browser: blok tabel di pratinjau dengan mouse, Ctrl+C, lalu tempel.</li>
+      </ul>
+    </details>
+  </section>
+</main>
+
+<dialog id="notesDlg">
+  <div class="dlgHead"><h2>Catatan rilis</h2><span class="grow"></span><button id="notesClose">Tutup</button></div>
+  <div class="dlgBody" id="notesBody"></div>
+</dialog>
+<textarea id="cliphelper" class="sr" aria-hidden="true"></textarea>
+
+<script type="text/markdown" id="releaseNotes">
+# Catatan rilis Perapih Tabel PDF
+
+<!--
+Cara menambah rilis: tulis bagian baru di PALING ATAS dengan format yang sama.
+  ## V<versi> | <tanggal> | <judul singkat>
+  Satu paragraf ringkasan.
+  ### Baru / Perbaikan / Perubahan / Batasan
+  - poin (sub-poin diindentasi 2 spasi; **tebal** dan `kode` didukung)
+Setelah itu jalankan: python sync_release_notes.py
+(menyalin isi file ini ke blok "releaseNotes" di ../typo_detector/public/tabel.html;
+uji otomatis memeriksa keduanya identik).
+-->
+
+## V2.1 | 19 November 2026 | Tempel rapi di OnlyOffice, satu web dengan Typo Checker
+
+Tabel dengan judul dua baris kini tertempel utuh di OnlyOffice. Perapih Tabel juga kini satu web dengan Typo Checker, dan tombol penyunting memakai istilah Microsoft Word.
+
+### Perbaikan
+- **Tempel ke OnlyOffice.** Sebelumnya baris judul kedua (`WTP`, `WDP`, `TMP`, `TW`) hilang, baris di bawahnya bergeser, dan muncul garis tegak di kanan tabel.
+  - Penyebabnya: OnlyOffice melewatkan setiap baris kedua di bagian judul tabel (`<thead>`) saat menempel.
+  - Kini judul tabel dua baris atau lebih disalin sebagai baris biasa. Judul satu baris tetap ditandai sebagai judul, sehingga di Word tetap berulang di setiap halaman.
+
+### Perubahan
+- **Satu web dengan Typo Checker.** Halaman awal menampilkan pilihan alat; bilah di atas setiap halaman dipakai untuk berpindah antara **Typo Checker** dan **Perapih Tabel**.
+- Tombol penyunting memakai istilah Microsoft Word: **Undo**, **Redo**, **Merge Cells**, **Split Cells**, **Merge Rows**, **Insert Row**, **Insert Column**, **Delete Row**, **Delete Column**, **Header Row**, **Copy Table**, dan **Copy as Text (Tab)**.
+- Teks pengantar yang tidak perlu dihapus dari header dan halaman awal.
+- **Mode terang & gelap.** Tombol bulan/matahari di kanan atas mengganti mode, dan pilihannya berlaku di semua alat.
+  - Mode terang memakai warna Perapih Tabel; mode gelap memakai warna gelap Typo Checker.
+  - Bawaannya mengikuti pengaturan Windows.
+  - Pratinjau tabel tetap putih seperti kertas, agar sama dengan hasil tempel di Word/OnlyOffice.
+
+## V2.0 | 19 November 2026 | Garis tabel dari PDF, sel gabungan, tampilan baru
+
+Tabel kini dibaca dari garis tabel yang ada di PDF, sehingga kolom, baris, dan sel gabungan (seperti judul `Tahun 2010` yang membawahi `WTP`, `WDP`, `TMP`, `TW`) terbaca persis. Tampilan dirombak menjadi tiga langkah sederhana, dan hasil tempel di Word/OnlyOffice berupa tabel bergaris lengkap dengan sel gabungan.
+
+### Baru
+- **Deteksi tabel otomatis.** Tabel bergaris di halaman ditandai kotak hijau; cukup klik kotaknya untuk mengambil tabel.
+- Tombol **Tabel berikutnya ▶** dan **◀ Tabel sebelumnya** untuk melompat ke halaman yang berisi tabel.
+- **Sel gabungan** (colspan/rowspan) dibaca dari garis tabel PDF dan ikut tersalin ke Word/OnlyOffice.
+- Pratinjau bisa dirapikan seperti di spreadsheet: pilih sel dengan klik/seret, lalu **Gabungkan sel**, **Pisahkan sel**, **Satukan baris**, tambah/hapus baris dan kolom, atau **Jadikan judul**.
+- **Urungkan / Ulangi** (Ctrl+Z / Ctrl+Y) untuk semua perubahan, termasuk deteksi ulang.
+- Tombol **＋ Tabel bersambung** menambahkan baris dari halaman berikutnya ke tabel yang sama; baris judul yang berulang di halaman lanjutan dihapus otomatis.
+- Perataan isi sel (tengah/kanan) dan lebar kolom mengikuti PDF.
+- Catatan rilis ini, dibuka dari tombol versi di kanan atas.
+
+### Perbaikan
+- Kata yang hanya dipisah satu spasi (`WDP TMP`) kini dipecah, sehingga tidak lagi menutupi batas kolom.
+- Lebar huruf dihitung proporsional, sehingga angka tidak terpotong ke kolom lain (`Tahun 200` | `9`).
+- Isi sel yang terbungkus ke beberapa baris (`Majelis Permusyawaratan Rakyat`) tetap satu sel.
+  - Tabel bergaris: dari garis tabel.
+  - Tabel yang hanya bergaris tegak, atau tanpa garis: baris baru dimulai dari nomor urut di kolom pertama.
+- Garis tabel kini **aktif secara default** saat menyalin. Sebelumnya tabel tersalin tanpa garis sehingga di Word terlihat seperti teks biasa.
+- Nomor halaman (`- 9 -`) dan kata sambung di kaki halaman (`15. Kementerian . . .`) tidak ikut terbaca.
+
+### Perubahan
+- Slider **Jarak kolom** / **Baris melintang** dan mode **Atur kolom** diganti deteksi otomatis. Garis kolom/baris tetap bisa diubah dengan mengklik di dalam kotak biru. Pengaturan lama dipindah ke *Pengaturan deteksi lanjutan*.
+
+### Batasan
+- PDF hasil pindaian (gambar) belum didukung karena butuh OCR.
+- Teks yang diputar/vertikal diabaikan.
+- Pada tabel tanpa garis, sel gabungan antar-baris (rowspan) tidak ditebak; gabungkan manual di pratinjau.
+
+## V1.0 | 19 November 2026 | Prototype awal
+
+Prototype pertama: tabel diambil dari posisi teks di PDF asli, lalu disalin sebagai tabel HTML ke OnlyOffice.
+
+### Baru
+- Pilih area tabel dengan menyeret kotak; kolom ditebak dari celah antar-teks.
+- Atur kolom manual, gabung/hapus baris dan kolom di pratinjau.
+- Kunci baris untuk tabel yang bersambung ke halaman berikutnya.
+- Salin sebagai tabel HTML atau teks dipisah Tab.
+</script>
+<script>
+(function(){
+"use strict";
+const $ = id => document.getElementById(id);
+const lib = window.pdfjsLib;
+if (lib) lib.GlobalWorkerOptions.workerSrc = (window.PDF_WORKER_SRC || "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js");
+
+/* All geometry is stored in PDF points (viewport at scale 1, origin top-left). */
+const S = {
+  pdf:null, n:1, N:1, zoom:1, fitDone:false, vp1:null, geo:{}, tabCache:{}, textCache:{},
+  items:[], rul:{h:[],v:[]}, tables:[],
+  sel:null, manual:{cols:null, rows:null}, lineMode:"col", det:null,
+  T:null, hist:[], redo:[], dirty:false, selA:null, selB:null, editing:null,
+  appendBase:null, keepRepeat:false, copied:false, ready:false, renderTask:null, renderSeq:0, fileName:"", hover:-1
+};
+const NUM = /^(?:\(?\d{1,3}[.)]?|\(?[a-z][.)]|[IVXLC]{1,6}[.)]?)$/i;
+const LIST = /^(?:\(?(?:[a-z]|\d{1,3}|[ivx]{1,4})[.)]|[-•–·])\s/i;
+const clamp = (v,a,b) => Math.max(a, Math.min(b, v));
+const median = a => { if (!a.length) return 10; const s = a.slice().sort((x,y)=>x-y); return s[Math.floor(s.length/2)]; };
+const esc = s => String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+const clone = o => JSON.parse(JSON.stringify(o));
+const newCell = () => ({t:"", rs:1, cs:1, al:"left"});
+
+/* ================= file loading ================= */
+const drop = $("drop");
+$("btnOpen").onclick = () => $("file").click();
+$("btnOpen2").onclick = () => $("file").click();
+$("file").onchange = e => { const f = e.target.files[0]; if (f) openFile(f); e.target.value = ""; };
+["dragenter","dragover"].forEach(t => document.addEventListener(t, e => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave","drop"].forEach(t => document.addEventListener(t, e => { e.preventDefault(); if (t==="dragleave" && e.relatedTarget) return; drop.classList.remove("over"); }));
+document.addEventListener("drop", e => { const f = e.dataTransfer && e.dataTransfer.files[0]; if (f) openFile(f); });
+
+async function openFile(f){
+  if (!lib){ alertMsg("Pustaka PDF gagal dimuat. Periksa koneksi internet lalu muat ulang halaman.", "warn"); return; }
+  if (!/\.pdf$/i.test(f.name) && f.type !== "application/pdf"){ alertMsg("File harus berformat PDF.", "warn"); return; }
+  try{
+    const buf = await f.arrayBuffer();
+    S.pdf = await lib.getDocument({data:buf}).promise;
+  }catch(err){ alertMsg("PDF tidak bisa dibuka: " + err.message, "warn"); return; }
+  Object.assign(S, {N:S.pdf.numPages, n:1, geo:{}, tabCache:{}, textCache:{}, sel:null, det:null, manual:{cols:null,rows:null},
+    T:null, hist:[], redo:[], dirty:false, selA:null, selB:null, appendBase:null, copied:false, fileName:f.name, fitDone:false});
+  $("dropView").hidden = true; $("app").hidden = false;
+  $("fname").textContent = f.name; $("fname").title = f.name; $("fname").hidden = false; $("btnOpen2").hidden = false;
+  $("pageN").textContent = S.N; $("pageIn").max = S.N;
+  renderPreview(); status("");
+  await renderPage();
+}
+
+/* ================= page rendering ================= */
+const pdfc = $("pdfc"), ov = $("ov");
+const K = () => S.zoom * (window.devicePixelRatio || 1);   // canvas px per pt
+async function renderPage(){
+  const seq = ++S.renderSeq, n = S.n;
+  S.ready = false;
+  const page = await S.pdf.getPage(n);
+  if (seq !== S.renderSeq) return;
+  S.vp1 = page.getViewport({scale:1});
+  if (!S.fitDone){
+    const avail = $("wrap").clientWidth - 30;
+    S.zoom = clamp(Math.floor(avail / S.vp1.width * 20) / 20, 0.5, 2.5); S.fitDone = true;
+  }
+  const dpr = window.devicePixelRatio || 1;
+  const vp = page.getViewport({scale:S.zoom*dpr});
+  if (S.renderTask){ try{ S.renderTask.cancel(); }catch(e){} }
+  pdfc.width = ov.width = Math.floor(vp.width);
+  pdfc.height = ov.height = Math.floor(vp.height);
+  const cssW = Math.floor(vp.width/dpr)+"px", cssH = Math.floor(vp.height/dpr)+"px";
+  pdfc.style.width = ov.style.width = cssW; pdfc.style.height = ov.style.height = cssH;
+  $("pageIn").value = n; $("zoomLbl").textContent = Math.round(S.zoom*100)+"%";
+  S.renderTask = page.render({canvasContext:pdfc.getContext("2d"), viewport:vp});
+  try{ await S.renderTask.promise; }catch(e){ if (e && e.name === "RenderingCancelledException") return; }
+  if (seq !== S.renderSeq) return;
+  if (!S.geo[n]){
+    const [tc, rul] = await Promise.all([page.getTextContent(), extractRulings(page, S.vp1)]);
+    S.geo[n] = {items:buildItems(tc, S.vp1), rul};
+  }
+  if (seq !== S.renderSeq) return;
+  S.items = S.geo[n].items; S.rul = S.geo[n].rul;
+  S.tables = findRuledTables(S.rul.h, S.rul.v);
+  S.tabCache[n] = S.tables.length;
+  draw(); updateHint(); updateUI();
+  S.ready = true;
+}
+function gotoPage(n){
+  n = clamp(n|0, 1, S.N); if (n === S.n) return Promise.resolve();
+  S.n = n; S.sel = null; S.det = null; S.manual = {cols:null, rows:null}; S.hover = -1;
+  return renderPage();
+}
+$("prevP").onclick = () => gotoPage(S.n-1);
+$("nextP").onclick = () => gotoPage(S.n+1);
+$("pageIn").onchange = e => gotoPage(+e.target.value);
+$("zoomIn").onclick = () => { S.zoom = Math.min(3, +(S.zoom+0.15).toFixed(2)); renderPage(); };
+$("zoomOut").onclick = () => { S.zoom = Math.max(0.4, +(S.zoom-0.15).toFixed(2)); renderPage(); };
+
+/* ================= text tokens ================= */
+const mctx = document.createElement("canvas").getContext("2d");
+const wcache = new Map();
+function famCss(f){
+  if (!f || !/^[\w\s-]+$/.test(f)) return "serif";
+  return (/\s/.test(f) ? '"' + f + '"' : f) + ", serif";
+}
+function charW(fam, ch){
+  const k = fam + "\u0000" + ch; let w = wcache.get(k);
+  if (w == null){ mctx.font = "100px " + fam; w = mctx.measureText(ch).width; if (!(w > 0)) w = /\s/.test(ch) ? 25 : 50; wcache.set(k, w); }
+  return w;
+}
+/* Split every pdf.js text item into words; word positions use proportional glyph widths. */
+function buildItems(tc, vp){
+  const out = [];
+  for (const it of tc.items){
+    const s = it.str; if (!s || !s.trim()) continue;
+    const t = lib.Util.transform(vp.transform, it.transform);
+    if (!(t[0] > 0) || Math.abs(t[1]) > 0.2 * Math.abs(t[0])) continue;   // rotated / vertical text
+    const fh = Math.hypot(t[2], t[3]) || 10;
+    const x = t[4], base = t[5];
+    const st = tc.styles && tc.styles[it.fontName];
+    const fam = famCss(st && st.fontFamily);
+    const pre = [0];
+    for (let i = 0; i < s.length; i++) pre.push(pre[i] + charW(fam, s[i]));
+    const W = (it.width || 0) * vp.scale;
+    const k = W > 0 ? W / (pre[s.length] || 1) : fh / 100;
+    const re = /\S+/g; let m;
+    while ((m = re.exec(s))){
+      const x0 = x + pre[m.index]*k, x1 = x + pre[m.index + m[0].length]*k;
+      out.push({s:m[0], x0, x1, top:base - fh*0.82, bottom:base + fh*0.18, base, fh});
+    }
+  }
+  return out;
+}
+function groupLines(toks){
+  const its = toks.slice().sort((a,b) => a.base - b.base || a.x0 - b.x0);
+  const lines = [];
+  for (const it of its){
+    const L = lines[lines.length-1];
+    if (L && Math.abs(it.base - L.base) < 0.45*Math.min(it.fh, L.fh)){ L.items.push(it); L.top = Math.min(L.top, it.top); L.bottom = Math.max(L.bottom, it.bottom); }
+    else lines.push({base:it.base, fh:it.fh, top:it.top, bottom:it.bottom, items:[it]});
+  }
+  for (const L of lines){ L.items.sort((a,b) => a.x0 - b.x0); L.x0 = L.items[0].x0; L.x1 = Math.max(...L.items.map(i => i.x1)); }
+  return lines;
+}
+function joinTokens(arr){
+  let s = "", prev = null;
+  for (const it of arr.slice().sort((a,b) => a.x0 - b.x0)){
+    if (prev && it.x0 - prev.x1 > 0.15*it.fh && !/\s$/.test(s)) s += " ";
+    s += it.s; prev = it;
+  }
+  return s.trim();
+}
+function cellText(toks){
+  if (!toks.length) return "";
+  let out = "";
+  for (const L of groupLines(toks)){
+    const s = joinTokens(L.items); if (!s) continue;
+    if (!out) out = s;
+    else if (LIST.test(s)) out += "\n" + s;
+    else if (/[A-Za-z]-$/.test(out)) out += s;
+    else out += " " + s;
+  }
+  return out;
+}
+function alignOf(toks, cx0, cx1){
+  if (!toks.length) return "left";
+  const w = cx1 - cx0, lines = groupLines(toks);
+  const centered = lines.every(L => { const l = L.x0 - cx0, r = cx1 - L.x1; return Math.abs(l - r) <= Math.max(1.5, 0.15*(l + r)) && Math.min(l, r) > 2.5; });
+  if (centered) return "center";
+  const right = lines.every(L => { const l = L.x0 - cx0, r = cx1 - L.x1; return r <= 6 && l > 0.25*w; });
+  return right ? "right" : "left";
+}
+
+/* ================= ruling lines (vector graphics) ================= */
+async function extractRulings(page, vp){
+  const H = [], V = [];
+  let ol; try{ ol = await page.getOperatorList(); }catch(e){ return {h:[], v:[]}; }
+  const O = lib.OPS, U = lib.Util, TH = 2.6;
+  const strokeOps = new Set([O.stroke, O.closeStroke, O.fillStroke, O.eoFillStroke, O.closeFillStroke, O.closeEOFillStroke]);
+  const fillOps = new Set([O.fill, O.eoFill]);
+  let ctm = [1,0,0,1,0,0], sc = false, fc = false, stack = [], subs = [], annot = 0;   // sc/fc: stroke/fill colour is white (invisible)
+  const isWhite = a => {
+    if (!a) return false;
+    if (typeof a[0] === "string"){ const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(a[0]); return !!m && [m[1],m[2],m[3]].every(h => parseInt(h, 16) >= 245); }
+    return a.length >= 3 && a[0] >= 245 && a[1] >= 245 && a[2] >= 245;
+  };
+  const addBox = (b, stroke) => {
+    const w = b.x1 - b.x0, h = b.y1 - b.y0;
+    if (h <= TH && w > h && w >= 2) H.push({y:(b.y0+b.y1)/2, x0:b.x0, x1:b.x1});
+    else if (w <= TH && h > w && h >= 2) V.push({x:(b.x0+b.x1)/2, y0:b.y0, y1:b.y1});
+    else if (stroke && w > TH && h > TH){
+      H.push({y:b.y0, x0:b.x0, x1:b.x1}, {y:b.y1, x0:b.x0, x1:b.x1});
+      V.push({x:b.x0, y0:b.y0, y1:b.y1}, {x:b.x1, y0:b.y0, y1:b.y1});
+    }
+  };
+  const addSeg = (p, q) => {
+    const dx = Math.abs(q[0]-p[0]), dy = Math.abs(q[1]-p[1]);
+    if (dy <= 0.8 && dx >= 2) H.push({y:(p[1]+q[1])/2, x0:Math.min(p[0],q[0]), x1:Math.max(p[0],q[0])});
+    else if (dx <= 0.8 && dy >= 2) V.push({x:(p[0]+q[0])/2, y0:Math.min(p[1],q[1]), y1:Math.max(p[1],q[1])});
+  };
+  const bbox = pts => { const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]); return {x0:Math.min(...xs), x1:Math.max(...xs), y0:Math.min(...ys), y1:Math.max(...ys)}; };
+  const emit = stroke => {
+    for (const s of subs){
+      if (s.rect){ addBox(bbox(s.pts), stroke); continue; }
+      if (!stroke){ if (!s.curve && s.pts.length > 1) addBox(bbox(s.pts), false); continue; }
+      for (let i = 1; i < s.pts.length; i++) if (s.ln[i]) addSeg(s.pts[i-1], s.pts[i]);
+      if (s.closed && s.pts.length > 2) addSeg(s.pts[s.pts.length-1], s.pts[0]);
+    }
+    subs = [];
+  };
+  const parsePath = (ops, args, M) => {
+    let j = 0, cur = null;
+    const P = (x, y) => U.applyTransform([x, y], M);
+    const last = () => { if (!subs.length || subs[subs.length-1].rect) subs.push({pts:[cur || [0,0]], ln:[false]}); return subs[subs.length-1]; };
+    for (const op of ops){
+      if (op === O.moveTo){ cur = P(args[j], args[j+1]); j += 2; subs.push({pts:[cur], ln:[false]}); }
+      else if (op === O.lineTo){ const p = P(args[j], args[j+1]); j += 2; const s = last(); s.pts.push(p); s.ln.push(true); cur = p; }
+      else if (op === O.curveTo){ j += 6; cur = P(args[j-2], args[j-1]); const s = last(); s.curve = true; s.pts.push(cur); s.ln.push(false); }
+      else if (op === O.curveTo2 || op === O.curveTo3){ j += 4; cur = P(args[j-2], args[j-1]); const s = last(); s.curve = true; s.pts.push(cur); s.ln.push(false); }
+      else if (op === O.closePath){ const s = subs[subs.length-1]; if (s && !s.rect){ s.closed = true; cur = s.pts[0]; } }
+      else if (op === O.rectangle){
+        const x = args[j], y = args[j+1], w = args[j+2], h = args[j+3]; j += 4;
+        const c = [P(x,y), P(x+w,y), P(x+w,y+h), P(x,y+h)];
+        subs.push({rect:true, pts:c}); cur = c[0];
+      }
+    }
+  };
+  for (let i = 0; i < ol.fnArray.length; i++){
+    const fn = ol.fnArray[i], a = ol.argsArray[i];
+    if (fn === O.beginAnnotation){ annot++; continue; }
+    if (fn === O.endAnnotation){ annot = Math.max(0, annot-1); continue; }
+    if (annot) continue;
+    if (fn === O.save) stack.push([ctm, sc, fc]);
+    else if (fn === O.restore){ if (stack.length) [ctm, sc, fc] = stack.pop(); }
+    else if (fn === O.transform) ctm = U.transform(ctm, a);
+    else if (fn === O.paintFormXObjectBegin){ stack.push([ctm, sc, fc]); const m = a && a[0]; if (m && m.length === 6) ctm = U.transform(ctm, m); }
+    else if (fn === O.paintFormXObjectEnd){ if (stack.length) [ctm, sc, fc] = stack.pop(); }
+    else if (fn === O.setStrokeRGBColor) sc = isWhite(a);
+    else if (fn === O.setFillRGBColor) fc = isWhite(a);
+    else if (fn === O.constructPath) parsePath(a[0], a[1], U.transform(vp.transform, ctm));
+    else if (strokeOps.has(fn)){ if (sc){ if (fn === O.fillStroke || fn === O.eoFillStroke || fn === O.closeFillStroke || fn === O.closeEOFillStroke){ if (!fc) emit(false); else subs = []; } else subs = []; } else emit(true); }
+    else if (fillOps.has(fn)){ if (fc) subs = []; else emit(false); }
+    else if (fn === O.endPath) subs = [];
+  }
+  return {h:mergeSegs(H, "y", "x0", "x1"), v:mergeSegs(V, "x", "y0", "y1")};
+}
+function mergeSegs(L, k, a, b){
+  const s = L.slice().sort((p,q) => p[k] - q[k]);
+  const groups = [];
+  for (const l of s){
+    const g = groups[groups.length-1];
+    if (g && Math.abs(l[k] - g.k) <= 1.5){ g.items.push(l); g.k = (g.k*(g.items.length-1) + l[k]) / g.items.length; }
+    else groups.push({k:l[k], items:[l]});
+  }
+  const out = [];
+  for (const g of groups){
+    g.items.sort((p,q) => p[a] - q[a]);
+    let cur = null;
+    for (const l of g.items){
+      if (cur && l[a] <= cur[b] + 2) cur[b] = Math.max(cur[b], l[b]);
+      else { cur = {[k]:g.k, [a]:l[a], [b]:l[b]}; out.push(cur); }
+    }
+  }
+  return out;
+}
+function cluster(vals, tol){
+  const s = vals.slice().sort((a,b) => a-b), out = [];
+  let g = [];
+  for (const v of s){
+    if (g.length && v - g[g.length-1] > tol){ out.push(g.reduce((p,q)=>p+q,0)/g.length); g = []; }
+    g.push(v);
+  }
+  if (g.length) out.push(g.reduce((p,q)=>p+q,0)/g.length);
+  return out;
+}
+function findRuledTables(H, V){
+  const n = H.length + V.length, par = Array.from({length:n}, (_,i) => i), tol = 2.5;
+  const f = i => { while (par[i] !== i){ par[i] = par[par[i]]; i = par[i]; } return i; };
+  for (let i = 0; i < H.length; i++){
+    const h = H[i];
+    for (let j = 0; j < V.length; j++){
+      const v = V[j];
+      if (v.x >= h.x0 - tol && v.x <= h.x1 + tol && h.y >= v.y0 - tol && h.y <= v.y1 + tol){ const a = f(i), b = f(H.length + j); if (a !== b) par[a] = b; }
+    }
+  }
+  const groups = new Map();
+  for (let i = 0; i < n; i++){ const r = f(i); if (!groups.has(r)) groups.set(r, {h:[], v:[]}); if (i < H.length) groups.get(r).h.push(H[i]); else groups.get(r).v.push(V[i - H.length]); }
+  const out = [];
+  for (const g of groups.values()){
+    if (g.h.length < 2 || g.v.length < 2) continue;
+    const xs = cluster(g.v.map(v => v.x), 3), ys = cluster(g.h.map(h => h.y), 3);
+    if (xs.length < 2 || ys.length < 2 || (xs.length-1)*(ys.length-1) < 2) continue;
+    const x0 = xs[0], x1 = xs[xs.length-1], y0 = ys[0], y1 = ys[ys.length-1];
+    if (x1 - x0 < 20 || y1 - y0 < 10) continue;
+    out.push({x0, y0, x1, y1, xs, ys, H:g.h, V:g.v});
+  }
+  return out.sort((a,b) => a.y0 - b.y0 || a.x0 - b.x0);
+}
+function coverage(segs, a, b){
+  const iv = segs.map(s => [Math.max(s[0], a), Math.min(s[1], b)]).filter(p => p[1] > p[0]).sort((p,q) => p[0]-q[0]);
+  let tot = 0, cs = null, ce = null;
+  for (const [s,e] of iv){ if (cs === null){ cs = s; ce = e; } else if (s <= ce){ ce = Math.max(ce, e); } else { tot += ce - cs; cs = s; ce = e; } }
+  if (cs !== null) tot += ce - cs;
+  return tot / Math.max(1e-6, b - a);
+}
+
+/* ================= table model helpers ================= */
+function toRects(T){
+  const out = [];
+  T.rows.forEach((row, r) => row.forEach((c, ci) => { if (c) out.push({r0:r, c0:ci, r1:r + c.rs - 1, c1:ci + c.cs - 1, cell:c}); }));
+  return out;
+}
+function fromRects(R, C, rects, w, head){
+  const rows = Array.from({length:R}, () => Array(C).fill(undefined));
+  for (const q of rects){
+    const r0 = clamp(q.r0,0,R-1), r1 = clamp(q.r1,0,R-1), c0 = clamp(q.c0,0,C-1), c1 = clamp(q.c1,0,C-1);
+    if (r0 > r1 || c0 > c1 || q.r0 > R-1 || q.c0 > C-1) continue;
+    let free = true;
+    for (let r = r0; r <= r1 && free; r++) for (let c = c0; c <= c1; c++) if (rows[r][c] !== undefined){ free = false; break; }
+    if (!free){ if (rows[r0][c0] === undefined) rows[r0][c0] = Object.assign({}, q.cell, {rs:1, cs:1}); continue; }
+    for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) rows[r][c] = null;
+    rows[r0][c0] = Object.assign({}, q.cell, {rs:r1-r0+1, cs:c1-c0+1});
+  }
+  for (const row of rows) for (let c = 0; c < C; c++) if (row[c] === undefined) row[c] = newCell();
+  return {rows, w:w.slice(0, C), head:clamp(head|0, 0, R)};
+}
+const dims = T => [T.rows.length, T.rows.length ? T.rows[0].length : 0];
+function ownerMap(T){
+  const [R, C] = dims(T), m = Array.from({length:R}, () => Array(C).fill(null));
+  for (const q of toRects(T)) for (let r = q.r0; r <= q.r1; r++) for (let c = q.c0; c <= q.c1; c++) if (m[r]) m[r][c] = q;
+  return m;
+}
+function expandRect(T, s){
+  const q = Object.assign({}, s), rects = toRects(T);
+  let changed = true;
+  while (changed){
+    changed = false;
+    for (const p of rects){
+      if (p.r1 < q.r0 || p.r0 > q.r1 || p.c1 < q.c0 || p.c0 > q.c1) continue;
+      if (p.r0 < q.r0){ q.r0 = p.r0; changed = true; } if (p.r1 > q.r1){ q.r1 = p.r1; changed = true; }
+      if (p.c0 < q.c0){ q.c0 = p.c0; changed = true; } if (p.c1 > q.c1){ q.c1 = p.c1; changed = true; }
+    }
+  }
+  return q;
+}
+function headSafe(T){ // header rows must not be cut by a row-spanning cell
+  let h = T.head;
+  for (const q of toRects(T)) if (q.r0 < h && q.r1 >= h) h = q.r1 + 1;
+  return Math.min(h, T.rows.length);
+}
+function opDeleteRows(T, a, b){
+  const [R, C] = dims(T), n = b - a + 1, rects = [];
+  for (const q of toRects(T)){
+    if (q.r0 >= a && q.r1 <= b) continue;
+    const r0 = q.r0 < a ? q.r0 : (q.r0 > b ? q.r0 - n : a);
+    const r1 = q.r1 > b ? q.r1 - n : (q.r1 < a ? q.r1 : a - 1);
+    rects.push({r0, r1, c0:q.c0, c1:q.c1, cell:q.cell});
+  }
+  const head = T.head - Math.max(0, Math.min(b, T.head - 1) - a + 1);
+  return fromRects(R - n, C, rects, T.w, head);
+}
+function opDeleteCols(T, a, b){
+  const [R, C] = dims(T), n = b - a + 1, rects = [];
+  for (const q of toRects(T)){
+    if (q.c0 >= a && q.c1 <= b) continue;
+    const c0 = q.c0 < a ? q.c0 : (q.c0 > b ? q.c0 - n : a);
+    const c1 = q.c1 > b ? q.c1 - n : (q.c1 < a ? q.c1 : a - 1);
+    rects.push({r0:q.r0, r1:q.r1, c0, c1, cell:q.cell});
+  }
+  const w = T.w.slice(); w.splice(a, n);
+  return fromRects(R, C - n, rects, w, T.head);
+}
+function opInsertRow(T, at){
+  const [R, C] = dims(T);
+  const rects = toRects(T).map(q => ({r0:q.r0 >= at ? q.r0+1 : q.r0, r1:q.r1 >= at ? q.r1+1 : q.r1, c0:q.c0, c1:q.c1, cell:q.cell}));
+  return fromRects(R + 1, C, rects, T.w, at < T.head ? T.head + 1 : T.head);
+}
+function opInsertCol(T, at){
+  const [R, C] = dims(T);
+  const rects = toRects(T).map(q => ({r0:q.r0, r1:q.r1, c0:q.c0 >= at ? q.c0+1 : q.c0, c1:q.c1 >= at ? q.c1+1 : q.c1, cell:q.cell}));
+  const w = T.w.slice(), src = clamp(at - 1, 0, w.length - 1), half = (w[src] || 40) / 2;
+  w[src] = half; w.splice(at, 0, half);
+  return fromRects(R, C + 1, rects, w, T.head);
+}
+function opMerge(T, s){
+  const [R, C] = dims(T), q = expandRect(T, s), rects = [], texts = [];
+  let al = null;
+  for (const p of toRects(T)){
+    if (p.r0 >= q.r0 && p.r1 <= q.r1 && p.c0 >= q.c0 && p.c1 <= q.c1){ if (p.cell.t) texts.push(p.cell.t); if (al === null) al = p.cell.al; }
+    else rects.push(p);
+  }
+  rects.push({r0:q.r0, r1:q.r1, c0:q.c0, c1:q.c1, cell:{t:texts.join(" "), al:al || "left"}});
+  return fromRects(R, C, rects, T.w, T.head);
+}
+function opSplit(T, s){
+  const [R, C] = dims(T);
+  const rects = toRects(T).map(p => (p.r1 < s.r0 || p.r0 > s.r1 || p.c1 < s.c0 || p.c0 > s.c1) ? p : {r0:p.r0, r1:p.r0, c0:p.c0, c1:p.c0, cell:p.cell});
+  return fromRects(R, C, rects, T.w, T.head);
+}
+function opMergeRows(T, a, b){
+  const [R, C] = dims(T), keep = [];
+  const rects = toRects(T).map(q => Object.assign({}, q, {cell:Object.assign({}, q.cell)}));
+  for (const q of rects){
+    if (q.r0 > a && q.r0 <= b && q.r1 <= b){
+      // text of lower rows goes into the cell of row a that covers the same column
+      const tgt = rects.find(p => p.r0 <= a && p.r1 >= a && p.c0 <= q.c0 && p.c1 >= q.c0);
+      if (tgt && q.cell.t) tgt.cell.t = tgt.cell.t ? tgt.cell.t + " " + q.cell.t : q.cell.t;
+      continue;
+    }
+    keep.push(q);
+  }
+  return opDeleteRows(fromRects(R, C, keep, T.w, T.head), a + 1, b);
+}
+function textGrid(T){ return T ? T.rows.map(r => r.map(c => c ? c.t : "")) : []; }
+
+/* ================= detection ================= */
+function tokensIn(b){ return S.items.filter(it => { const cx = (it.x0+it.x1)/2, cy = (it.top+it.bottom)/2; return cx >= b.x0 && cx <= b.x1 && cy >= b.y0 && cy <= b.y1; }); }
+function clipRulings(rul, b){
+  const p = 3;
+  return {
+    h: rul.h.filter(l => l.y >= b.y0 - p && l.y <= b.y1 + p && l.x1 > b.x0 && l.x0 < b.x1).map(l => ({y:l.y, x0:Math.max(l.x0, b.x0 - p), x1:Math.min(l.x1, b.x1 + p)})),
+    v: rul.v.filter(l => l.x >= b.x0 - p && l.x <= b.x1 + p && l.y1 > b.y0 && l.y0 < b.y1).map(l => ({x:l.x, y0:Math.max(l.y0, b.y0 - p), y1:Math.min(l.y1, b.y1 + p)}))
+  };
+}
+/* Catchword at the foot of a page ("15. Kementerian . . .") announces the next page; never table content. */
+const CATCH = /(?:\.\s*){3}$|…$/;
+function dropCatchword(toks){
+  if (toks.length < 2) return toks;
+  const lines = groupLines(toks), last = lines[lines.length-1];
+  return CATCH.test(joinTokens(last.items)) ? toks.filter(t => !last.items.includes(t)) : toks;
+}
+const idxOf = (bounds, v) => { let k = 0; while (k < bounds.length - 2 && v > bounds[k+1]) k++; return k; };
+
+function buildRuled(tab, manual){
+  const near = (arr, v) => arr.some(a => Math.abs(a - v) <= 3);
+  let xs = tab.xs.slice(), ys = tab.ys.slice();
+  if (manual.cols) xs = [xs[0], ...manual.cols.filter(x => x > xs[0] + 2 && x < xs[xs.length-1] - 2).sort((a,b)=>a-b), xs[xs.length-1]];
+  if (manual.rows) ys = [ys[0], ...manual.rows.filter(y => y > ys[0] + 2 && y < ys[ys.length-1] - 2).sort((a,b)=>a-b), ys[ys.length-1]];
+  const R = ys.length - 1, C = xs.length - 1;
+  const vSegs = x => tab.V.filter(v => Math.abs(v.x - x) <= 3).map(v => [v.y0, v.y1]);
+  const hSegs = y => tab.H.filter(h => Math.abs(h.y - y) <= 3).map(h => [h.x0, h.x1]);
+  const vE = (k, r) => k === 0 || k === C || !near(tab.xs, xs[k]) || coverage(vSegs(xs[k]), ys[r], ys[r+1]) >= 0.5;
+  const hE = (k, c) => k === 0 || k === R || !near(tab.ys, ys[k]) || coverage(hSegs(ys[k]), xs[c], xs[c+1]) >= 0.5;
+  // union-find cells whose shared border is not drawn
+  const par = Array.from({length:R*C}, (_,i) => i);
+  const f = i => { while (par[i] !== i){ par[i] = par[par[i]]; i = par[i]; } return i; };
+  const u = (a, b) => { a = f(a); b = f(b); if (a !== b) par[b] = a; };
+  for (let r = 0; r < R; r++) for (let c = 0; c < C; c++){
+    if (c < C-1 && !vE(c+1, r)) u(r*C+c, r*C+c+1);
+    if (r < R-1 && !hE(r+1, c)) u(r*C+c, (r+1)*C+c);
+  }
+  const g = new Map();
+  for (let r = 0; r < R; r++) for (let c = 0; c < C; c++){
+    const k = f(r*C+c); const q = g.get(k);
+    if (!q) g.set(k, {r0:r, r1:r, c0:c, c1:c}); else { q.r0 = Math.min(q.r0,r); q.r1 = Math.max(q.r1,r); q.c0 = Math.min(q.c0,c); q.c1 = Math.max(q.c1,c); }
+  }
+  let rects = [...g.values()].sort((a,b) => a.r0 - b.r0 || a.c0 - b.c0);
+  const toks = dropCatchword(tokensIn({x0:xs[0], y0:ys[0], x1:xs[C], y1:ys[R]}));
+  if (!manual.rows){ const s = hybridSplit(xs, ys, rects, toks); ys = s.ys; rects = s.rects; }
+  return finishGrid(xs, ys, rects, toks, "ruled");
+}
+/* Ruled columns but missing row lines: split a band at lines whose first column holds a list number. */
+function hybridSplit(xs, ys, rects, toks){
+  const R = ys.length - 1, C = xs.length - 1, splits = [];
+  const own = Array.from({length:R}, () => Array(C).fill(null));
+  for (const q of rects) for (let r = q.r0; r <= q.r1; r++) for (let c = q.c0; c <= q.c1; c++) own[r][c] = q;
+  for (let r = 0; r < R; r++){
+    const band = toks.filter(t => { const cy = (t.top+t.bottom)/2; return cy > ys[r] && cy < ys[r+1]; });
+    if (band.length < 2) continue;
+    const lines = groupLines(band); if (lines.length < 2) continue;
+    const colOf = t => idxOf(xs, (t.x0+t.x1)/2);
+    const lc = Math.min(...band.map(colOf));
+    const q = own[r][lc]; if (!q || q.r0 !== r || q.r1 !== r) continue;
+    const starts = [];
+    lines.forEach((L, i) => { const t = L.items.filter(it => colOf(it) === lc); if (t.length && NUM.test(joinTokens(t))) starts.push(i); });
+    if (starts.length < 2) continue;
+    splits[r] = starts.slice(1).map(i => (lines[i-1].bottom + lines[i].top) / 2);
+  }
+  if (!splits.some(Boolean)) return {ys, rects};
+  const ny = [], start = [], k = [];
+  for (let r = 0; r < R; r++){ start[r] = ny.length; ny.push(ys[r]); const s = splits[r] || []; ny.push(...s); k[r] = 1 + s.length; }
+  ny.push(ys[R]);
+  const nr = [];
+  for (const q of rects){
+    if (q.r0 === q.r1 && k[q.r0] > 1) for (let i = 0; i < k[q.r0]; i++) nr.push({r0:start[q.r0]+i, r1:start[q.r0]+i, c0:q.c0, c1:q.c1});
+    else nr.push({r0:start[q.r0], r1:start[q.r1] + k[q.r1] - 1, c0:q.c0, c1:q.c1});
+  }
+  return {ys:ny, rects:nr};
+}
+/* rects in grid index space → table model with text, alignment, header rows */
+function finishGrid(xs, ys, rects, toks, kind){
+  const R = ys.length - 1, C = xs.length - 1;
+  const own = Array.from({length:R}, () => Array(C).fill(-1));
+  rects.forEach((q, i) => { for (let r = q.r0; r <= q.r1; r++) for (let c = q.c0; c <= q.c1; c++) own[r][c] = i; });
+  const bucket = rects.map(() => []);
+  for (const t of toks){ const r = idxOf(ys, (t.top+t.bottom)/2), c = idxOf(xs, (t.x0+t.x1)/2); const i = own[r] ? own[r][c] : -1; if (i >= 0) bucket[i].push(t); }
+  const cells = rects.map((q, i) => ({r0:q.r0, r1:q.r1, c0:q.c0, c1:q.c1, cell:{t:cellText(bucket[i]), al:alignOf(bucket[i], xs[q.c0], xs[q.c1+1])}}));
+  const w = []; for (let c = 0; c < C; c++) w.push(+(xs[c+1] - xs[c]).toFixed(2));
+  let T = fromRects(R, C, cells, w, 0);
+  // drop rows that are completely empty (no text, no cell reaching into other rows)
+  for (let r = T.rows.length - 1; r >= 0 && T.rows.length > 1; r--){
+    const touch = toRects(T).filter(q => q.r0 <= r && q.r1 >= r);
+    if (touch.every(q => q.r0 === r && q.r1 === r && !q.cell.t)){
+      T = opDeleteRows(T, r, r);
+      ys = r === ys.length - 2 ? ys.slice(0, r).concat(ys.slice(r+1)) : ys.slice(0, r+1).concat(ys.slice(r+2));
+    }
+  }
+  if (kind === "ruled"){
+    let h = Math.max(1, ...T.rows[0].map(c => c ? c.rs : 1));
+    if (T.rows[h] && isNumberRow(T.rows[h])) h++;
+    T.head = T.rows.length > h ? h : 0;
+    T.head = headSafe(T);
+  }
+  return {T, xs, ys, kind};
+}
+function isNumberRow(row){
+  const v = row.filter(c => c && c.t).map(c => c.t.trim());
+  return v.length >= 2 && v.every(s => /^\(?\d{1,2}\)?$/.test(s));
+}
+
+/* ---- tables without ruling lines ---- */
+/* Column boundaries = vertical gaps that no body line covers. Heading lines (L.head) may cross a
+   gap: they become merged cells, e.g. "Tahun 2010" centred over "Target" and "Realisasi". */
+function autoSeps(lines, fh){
+  let X0 = Infinity, X1 = -Infinity;
+  for (const L of lines) for (const s of L.segs){ X0 = Math.min(X0, s.x0); X1 = Math.max(X1, s.x1); }
+  const res = 0.25, W = Math.ceil((X1 - X0) / res) + 1;
+  const body = new Uint8Array(W);
+  const anyBody = lines.some(L => !L.head);
+  for (const L of lines){
+    if (L.head && anyBody) continue;
+    for (const s of L.segs){ const a = Math.max(0, Math.floor((s.x0 - X0)/res)), b = Math.min(W-1, Math.ceil((s.x1 - X0)/res)); for (let x = a; x <= b; x++) body[x] = 1; }
+  }
+  const minW = Math.max(0.3*fh, 1.5) / res, seps = [];
+  let x = 0;
+  while (x < W && !body[x]) x++;
+  while (x < W){
+    while (x < W && body[x]) x++;
+    const a = x;
+    while (x < W && !body[x]) x++;
+    if (x >= W || x - a < minW) continue;          // right margin, or too narrow
+    seps.push(X0 + (a + x) / 2 * res);
+  }
+  return seps;
+}
+/* Heading lines: those above the first numbered row ("1.", "a."), or just the first line. */
+function markHeadLines(lines){
+  const minX = Math.min(...lines.map(L => L.x0));
+  const isNum = L => NUM.test(L.items[0].s) && L.items[0].x0 <= minX + L.fh;
+  const nums = lines.filter(isNum).length, first = lines.findIndex(isNum);
+  const n = nums >= 2 && first >= 1 && first <= 4 ? first : (lines.length >= 4 ? 1 : 0);
+  lines.forEach((L, i) => { L.head = i < n; });
+}
+function buildText(toks, manual){
+  const fh = median(toks.map(t => t.fh));
+  let lines = groupLines(toks);
+  const lineStr = L => joinTokens(L.items);
+  if (lines.length > 2 && /^[-–]\s*\d+\s*[-–]$/.test(lineStr(lines[0]))) lines.shift();
+  if (lines.length > 2 && CATCH.test(lineStr(lines[lines.length-1]))) lines.pop();
+  const gapTol = +$("gap").value;
+  for (const L of lines){
+    L.segs = [];
+    for (const it of L.items){
+      const s = L.segs[L.segs.length-1];
+      if (s && it.x0 - s.x1 < gapTol*it.fh){ s.x1 = Math.max(s.x1, it.x1); s.items.push(it); }
+      else L.segs.push({x0:it.x0, x1:it.x1, items:[it]});
+    }
+  }
+  markHeadLines(lines);
+  const minX = Math.min(...lines.map(L => L.x0)), maxX = Math.max(...lines.map(L => L.x1));
+  let seps = manual.cols ? manual.cols.filter(x => x > minX && x < maxX).sort((a,b)=>a-b) : autoSeps(lines, fh);
+  const xs = [minX - 3, ...seps, maxX + 3], C = xs.length - 1;
+  const colOf = x => idxOf(xs, x);
+  // column range of each segment; manual separators may cut a segment between words
+  for (const L of lines){
+    const out = [];
+    for (const s of L.segs){
+      let parts = [s];
+      if (manual.cols){
+        parts = []; let cur = null;
+        for (const it of s.items){
+          if (cur && seps.some(x => x >= cur.x1 - 0.5 && x <= it.x0 + 0.5)){ parts.push(cur); cur = null; }
+          if (!cur) cur = {x0:it.x0, x1:it.x1, items:[it]}; else { cur.x1 = Math.max(cur.x1, it.x1); cur.items.push(it); }
+        }
+        if (cur) parts.push(cur);
+      }
+      for (const p of parts){ p.c0 = colOf(p.x0 + 0.5); p.c1 = Math.max(p.c0, colOf(p.x1 - 0.5)); out.push(p); }
+    }
+    L.segs = out;
+    L.col0 = joinTokens(out.filter(p => p.c0 === 0 && p.c1 === 0).flatMap(p => p.items));
+  }
+  // group lines into rows
+  const groups = [];
+  let head = 0;
+  if (manual.rows){
+    const b = manual.rows.slice().sort((a,b)=>a-b);
+    const m = new Map();
+    for (const L of lines){ const k = b.filter(y => y < (L.top + L.bottom)/2).length; if (!m.has(k)) m.set(k, []); m.get(k).push(L); }
+    [...m.keys()].sort((a,b)=>a-b).forEach(k => groups.push(m.get(k)));
+    head = groups.length >= 3 ? 1 : 0;
+  } else {
+    const mode = $("contMode").value;
+    const numbered = lines.filter(L => NUM.test(L.col0)).length >= 2;
+    const merge = mode === "on" || (mode === "auto" && numbered);
+    const firstNum = numbered && mode === "auto" ? lines.findIndex(L => NUM.test(L.col0)) : 0;
+    const d = []; for (let i = 1; i < lines.length; i++) d.push(lines[i].base - lines[i-1].base);
+    const med = median(d);
+    lines.forEach((L, i) => {
+      const gap = i ? L.base - lines[i-1].base : 0;
+      const fresh = !merge || i === 0 || !!L.col0 || i <= firstNum || gap > 1.6*med;
+      if (fresh) groups.push([L]); else groups[groups.length-1].push(L);
+    });
+    if (numbered && firstNum > 0){ head = groups.findIndex(g => g[0] === lines[firstNum]); if (head > 4) head = 1; }
+    else head = groups.length >= 3 ? 1 : 0;
+  }
+  // rows: union overlapping column ranges of segments → spanning cells
+  const ys = [], rects = [], toksOut = [];
+  groups.forEach((G, r) => {
+    const top = Math.min(...G.map(L => L.top)), bottom = Math.max(...G.map(L => L.bottom));
+    if (r === 0) ys.push(top - 2); else ys[r] = (ys[r] + top) / 2;
+    ys[r+1] = bottom;
+    const ranges = [];
+    for (const L of G) for (const s of L.segs) ranges.push({c0:s.c0, c1:s.c1, items:s.items.slice()});
+    ranges.sort((a,b) => a.c0 - b.c0);
+    const merged = [];
+    for (const q of ranges){ const m = merged[merged.length-1]; if (m && q.c0 <= m.c1){ m.c1 = Math.max(m.c1, q.c1); m.items.push(...q.items); } else merged.push(q); }
+    for (const q of merged) rects.push({r0:r, r1:r, c0:q.c0, c1:q.c1, items:q.items});
+  });
+  ys[ys.length-1] += 2;
+  // alignment per column (column bounds are guessed here, so compare the body cells with each other)
+  const ext = q => [Math.min(...q.items.map(i => i.x0)), Math.max(...q.items.map(i => i.x1))];
+  const colAl = [], colExt = [];
+  for (let c = 0; c < C; c++){
+    const es = rects.filter(q => q.c0 === c && q.c1 === c && q.r0 >= head && q.items.length).map(ext);
+    const all = rects.filter(q => q.c0 === c && q.c1 === c && q.items.length).map(ext);
+    colExt[c] = all.length ? [Math.min(...all.map(e => e[0])), Math.max(...all.map(e => e[1]))] : [xs[c], xs[c+1]];
+    const spread = f => es.length < 2 ? 0 : Math.max(...es.map(f)) - Math.min(...es.map(f));
+    colAl[c] = es.length < 2 || spread(e => e[0]) <= 2 ? "left" : spread(e => e[1]) <= 2 ? "right" : spread(e => (e[0]+e[1])/2) <= 3 ? "center" : "left";
+  }
+  const alOf = q => {
+    if (q.c0 === q.c1) return colAl[q.c0];
+    const [a, b] = ext(q), lo = colExt[q.c0][0], hi = colExt[q.c1][1];
+    return Math.abs((a + b)/2 - (lo + hi)/2) <= 0.15*(hi - lo) ? "center" : "left";
+  };
+  const cells = rects.map(q => ({r0:q.r0, r1:q.r1, c0:q.c0, c1:q.c1, cell:{t:cellText(q.items), al:alOf(q)}}));
+  const w = []; for (let c = 0; c < C; c++) w.push(+(xs[c+1] - xs[c]).toFixed(2));
+  const T = fromRects(groups.length, C, cells, w, head);
+  return {T, xs, ys, kind:"text"};
+}
+
+function detect(record){
+  const sel = S.sel; if (!sel) return;
+  let res = null;
+  if ($("useRul").checked){
+    const cl = clipRulings(S.rul, sel);
+    const tabs = findRuledTables(cl.h, cl.v).filter(t => tokensIn(t).length);
+    if (tabs.length){
+      tabs.sort((a,b) => (b.x1-b.x0)*(b.y1-b.y0) - (a.x1-a.x0)*(a.y1-a.y0));
+      res = buildRuled(tabs[0], S.manual);
+    }
+  }
+  if (!res){
+    const toks = tokensIn(sel);
+    if (!toks.length){
+      S.det = null; draw();
+      status(S.items.length ? "Tidak ada teks di dalam kotak yang dipilih. Coba seret kotak yang lebih besar." : "Halaman ini tidak memiliki teks (kemungkinan hasil pindaian/gambar). Tool ini belum mendukung OCR.", "warn");
+      return;
+    }
+    res = buildText(toks, S.manual);
+  }
+  S.det = res;
+  if (record !== false) pushHist();
+  const wasDirty = S.dirty;
+  let note = "";
+  if (S.appendBase){
+    const r = appendTables(clone(S.appendBase), clone(res.T));
+    S.T = r.T;
+    note = " Ditambahkan di bawah tabel sebelumnya (sekarang " + S.T.rows.length + " baris)." + (r.dropped ? " " + r.dropped + " baris judul yang berulang dihapus otomatis." : "") + (r.padded ? " Jumlah kolom berbeda dengan tabel sebelumnya — periksa hasilnya." : "");
+  } else S.T = clone(res.T);
+  S.dirty = false; S.copied = false; S.selA = S.selB = null;
+  const [R, C] = dims(res.T);
+  const spans = toRects(res.T).filter(q => q.r1 > q.r0 || q.c1 > q.c0).length;
+  let msg = res.kind === "ruled"
+    ? "Tabel " + C + " kolom × " + R + " baris dibaca dari garis tabel PDF" + (spans ? ", termasuk " + spans + " sel gabungan" : "") + "."
+    : "Tabel ini tidak bergaris, jadi kolom ditebak dari posisi teks: " + C + " kolom × " + R + " baris. Cocokkan garis merah dengan PDF.";
+  msg += note + " Periksa hasilnya, lalu klik Copy Table.";
+  const acts = [];
+  if (wasDirty) acts.push({label:"Undo (kembalikan suntingan sebelumnya)", fn:undo});
+  if (S.appendBase && note.includes("berulang dihapus")) acts.push({label:"Jangan hapus judul berulang", fn:() => { S.keepRepeat = true; detect(false); S.keepRepeat = false; }});
+  status(msg, res.kind === "ruled" ? "ok" : "warn", acts);
+  draw(); renderPreview(); updateHint(); updateUI();
+}
+function appendTables(A, B){
+  let padded = false;
+  const [, CA] = dims(A), [, CB] = dims(B);
+  if (CA !== CB){
+    padded = true;
+    if (CB < CA){ for (let i = CB; i < CA; i++) B = opInsertCol(B, B.rows[0].length); }
+    else { for (let i = CA; i < CB; i++) A = opInsertCol(A, A.rows[0].length); }
+  }
+  const sig = row => row.map(c => c ? c.t.replace(/\s+/g, "").toLowerCase() : "~").join("|");
+  const heads = new Set(A.rows.slice(0, Math.max(A.head, 1)).map(sig));
+  let drop = 0;
+  if (!S.keepRepeat) while (drop < B.rows.length - 1 && drop < 5 && (heads.has(sig(B.rows[drop])) || isNumberRow(B.rows[drop]))) drop++;
+  if (drop) B = opDeleteRows(B, 0, drop - 1);
+  const C = A.rows[0].length;
+  const rects = toRects(A).concat(toRects(B).map(q => Object.assign({}, q, {r0:q.r0 + A.rows.length, r1:q.r1 + A.rows.length})));
+  return {T:fromRects(A.rows.length + B.rows.length, C, rects, A.w, A.head), dropped:drop, padded};
+}
+
+/* ================= history ================= */
+function pushHist(){ S.hist.push(JSON.stringify({T:S.T, d:S.dirty})); if (S.hist.length > 60) S.hist.shift(); S.redo = []; }
+function undo(){ if (!S.hist.length) return; S.redo.push(JSON.stringify({T:S.T, d:S.dirty})); const h = JSON.parse(S.hist.pop()); S.T = h.T; S.dirty = h.d; afterEdit("Langkah terakhir dibatalkan (Undo)."); }
+function redo(){ if (!S.redo.length) return; S.hist.push(JSON.stringify({T:S.T, d:S.dirty})); const h = JSON.parse(S.redo.pop()); S.T = h.T; S.dirty = h.d; afterEdit("Langkah diulangi (Redo)."); }
+function edit(fn, msg){ if (!S.T) return; pushHist(); S.T = fn(S.T); S.dirty = true; S.copied = false; afterEdit(msg); }
+function afterEdit(msg){
+  if (S.T){ const [R, C] = dims(S.T); if (!R || !C) S.T = null; }
+  if (S.T && S.selA){ const [R, C] = dims(S.T); S.selA = {r:Math.min(S.selA.r, R-1), c:Math.min(S.selA.c, C-1)}; S.selB = {r:Math.min(S.selB.r, R-1), c:Math.min(S.selB.c, C-1)}; }
+  else { S.selA = S.selB = null; }
+  renderPreview(); updateUI(); if (msg) status(msg, "ok");
+}
+
+/* ================= mouse on the PDF overlay ================= */
+function pt(e){ const r = ov.getBoundingClientRect(); return {x:(e.clientX - r.left) / r.width * ov.width / K(), y:(e.clientY - r.top) / r.height * ov.height / K()}; }
+const inBox = (p, b, pad=0) => p.x >= b.x0 - pad && p.x <= b.x1 + pad && p.y >= b.y0 - pad && p.y <= b.y1 + pad;
+const sameBox = (a, b) => a && b && Math.abs(a.x0-b.x0) < 4 && Math.abs(a.y0-b.y0) < 4 && Math.abs(a.x1-b.x1) < 4 && Math.abs(a.y1-b.y1) < 4;
+let drag = null;
+function tableAt(p){ for (let i = S.tables.length - 1; i >= 0; i--){ const t = S.tables[i]; if (inBox(p, t, 2) && !sameBox(selFor(t), S.sel)) return i; } return -1; }
+const selFor = t => ({x0:t.x0 - 2, y0:t.y0 - 2, x1:t.x1 + 2, y1:t.y1 + 2});
+ov.addEventListener("pointerdown", e => { if (!S.pdf || e.button !== 0) return; drag = {a:pt(e), b:pt(e), moved:false, sx:e.clientX, sy:e.clientY}; ov.setPointerCapture(e.pointerId); });
+ov.addEventListener("pointermove", e => {
+  const p = pt(e);
+  if (drag){ drag.b = p; if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 5) drag.moved = true; if (drag.moved) draw(); return; }
+  const h = tableAt(p);
+  if (h !== S.hover){ S.hover = h; draw(); }
+  ov.style.cursor = h >= 0 ? "pointer" : (S.sel && inBox(p, S.sel)) ? (S.lineMode === "col" ? "col-resize" : "row-resize") : "crosshair";
+});
+ov.addEventListener("pointerleave", () => { if (S.hover !== -1){ S.hover = -1; draw(); } });
+ov.addEventListener("pointerup", e => {
+  if (!drag) return;
+  const d = drag; drag = null;
+  if (d.moved){
+    const b = {x0:Math.min(d.a.x, d.b.x), y0:Math.min(d.a.y, d.b.y), x1:Math.max(d.a.x, d.b.x), y1:Math.max(d.a.y, d.b.y)};
+    if (b.x1 - b.x0 < 8 || b.y1 - b.y0 < 6){ draw(); return; }
+    selectBox(b); return;
+  }
+  const p = d.a, ti = tableAt(p);
+  if (ti >= 0){ selectBox(selFor(S.tables[ti])); return; }
+  if (S.sel && S.det && inBox(p, S.sel)) toggleLine(p);
+});
+function selectBox(b){ S.sel = b; S.manual = {cols:null, rows:null}; S.hover = -1; detect(); }
+function toggleLine(p){
+  const tol = 6 / S.zoom;
+  if (S.lineMode === "col"){
+    const cur = S.det.xs.slice(1, -1), i = cur.findIndex(x => Math.abs(x - p.x) <= tol);
+    if (i >= 0) cur.splice(i, 1); else cur.push(p.x);
+    S.manual.cols = cur.sort((a,b)=>a-b);
+  } else {
+    const cur = S.det.ys.slice(1, -1), i = cur.findIndex(y => Math.abs(y - p.y) <= tol);
+    if (i >= 0) cur.splice(i, 1); else cur.push(p.y);
+    S.manual.rows = cur.sort((a,b)=>a-b);
+  }
+  detect();
+}
+function setLineMode(m){ S.lineMode = m; $("lmCol").classList.toggle("on", m === "col"); $("lmRow").classList.toggle("on", m === "row"); updateHint(); }
+$("lmCol").onclick = () => setLineMode("col");
+$("lmRow").onclick = () => setLineMode("row");
+$("resetLines").onclick = () => { if (!S.sel) return; S.manual = {cols:null, rows:null}; detect(); };
+$("selAll").onclick = () => { if (!S.pdf || !S.vp1) return; selectBox({x0:4, y0:4, x1:S.vp1.width - 4, y1:S.vp1.height - 4}); };
+
+/* ---- jump to pages that contain ruled tables ---- */
+async function pageHasTable(n){
+  if (S.tabCache[n] == null){
+    const page = await S.pdf.getPage(n), vp = page.getViewport({scale:1});
+    const rul = await extractRulings(page, vp);
+    S.tabCache[n] = findRuledTables(rul.h, rul.v).length;
+  }
+  return S.tabCache[n] > 0;
+}
+async function seekTable(dir){
+  if (!S.pdf) return;
+  for (let n = S.n + dir; n >= 1 && n <= S.N; n += dir){
+    status("Mencari tabel… halaman " + n + " dari " + S.N);
+    if (await pageHasTable(n)){ status("Tabel ditemukan di halaman " + n + ". Klik kotak hijau untuk mengambilnya.", "ok"); await gotoPage(n); return; }
+  }
+  status("Tidak ada tabel bergaris " + (dir > 0 ? "setelah" : "sebelum") + " halaman ini. Tabel tanpa garis tetap bisa diambil dengan menyeret kotak di sekelilingnya.", "warn");
+}
+$("nextTab").onclick = () => seekTable(1);
+$("prevTab").onclick = () => seekTable(-1);
+
+/* ---- search ---- */
+async function pageText(n){
+  if (S.textCache[n] == null){ const p = await S.pdf.getPage(n); const tc = await p.getTextContent(); S.textCache[n] = tc.items.map(i => i.str).join(" ").replace(/\s+/g," ").toLowerCase(); }
+  return S.textCache[n];
+}
+$("searchForm").onsubmit = async e => {
+  e.preventDefault();
+  const q = $("q").value.replace(/\s+/g," ").trim().toLowerCase(); if (!q || !S.pdf) return;
+  status("Mencari “" + q + "”…");
+  for (let k = 1; k <= S.N; k++){
+    const n = ((S.n - 1 + k) % S.N) + 1;
+    if ((await pageText(n)).includes(q)){ status("“" + q + "” ditemukan di halaman " + n + ".", "ok"); if (n !== S.n) gotoPage(n); return; }
+  }
+  status("Teks “" + q + "” tidak ditemukan.", "warn");
+};
+
+/* ================= overlay drawing ================= */
+function draw(){
+  const g = ov.getContext("2d"), k = K(), dpr = window.devicePixelRatio || 1;
+  g.clearRect(0, 0, ov.width, ov.height);
+  const R = b => [b.x0*k, b.y0*k, (b.x1-b.x0)*k, (b.y1-b.y0)*k];
+  // detected tables
+  S.tables.forEach((t, i) => {
+    const b = selFor(t); if (sameBox(b, S.sel)) return;
+    g.setLineDash([6*dpr, 4*dpr]); g.lineWidth = 2*dpr; g.strokeStyle = "#0f8a4f";
+    if (i === S.hover){ g.fillStyle = "rgba(15,138,79,.12)"; g.fillRect(...R(b)); }
+    g.strokeRect(...R(b)); g.setLineDash([]);
+    const label = "Tabel " + (i+1) + " — klik untuk mengambil";
+    g.font = "600 " + Math.round(12*dpr) + "px system-ui,sans-serif";
+    const tw = g.measureText(label).width + 12*dpr, th = 19*dpr;
+    let lx = b.x0*k, ly = b.y0*k - th - 2*dpr; if (ly < 0) ly = b.y0*k + 2*dpr;
+    g.fillStyle = "#0f8a4f"; g.fillRect(lx, ly, tw, th);
+    g.fillStyle = "#fff"; g.fillText(label, lx + 6*dpr, ly + 13.5*dpr);
+  });
+  if (drag && drag.moved){
+    const b = {x0:Math.min(drag.a.x, drag.b.x), y0:Math.min(drag.a.y, drag.b.y), x1:Math.max(drag.a.x, drag.b.x), y1:Math.max(drag.a.y, drag.b.y)};
+    g.fillStyle = "rgba(31,94,255,.08)"; g.strokeStyle = "#1f5eff"; g.lineWidth = 1.5*dpr; g.setLineDash([6*dpr, 4*dpr]);
+    g.fillRect(...R(b)); g.strokeRect(...R(b)); g.setLineDash([]); return;
+  }
+  if (!S.sel) return;
+  g.fillStyle = "rgba(31,94,255,.04)"; g.fillRect(...R(S.sel));
+  g.strokeStyle = "#1f5eff"; g.lineWidth = 1.5*dpr; g.strokeRect(...R(S.sel));
+  const d = S.det; if (!d) return;
+  const own = ownerMap(d.T), Rn = d.ys.length - 1, Cn = d.xs.length - 1;
+  // row lines (blue) and column lines (red), drawn only where cells are really separated
+  g.lineWidth = 1.5*dpr; g.strokeStyle = "rgba(31,94,255,.8)";
+  for (let r = 1; r < Rn; r++) for (let c = 0; c < Cn; c++){
+    if (own[r] && own[r-1] && own[r][c] !== own[r-1][c]){ g.beginPath(); g.moveTo(d.xs[c]*k, d.ys[r]*k); g.lineTo(d.xs[c+1]*k, d.ys[r]*k); g.stroke(); }
+  }
+  g.lineWidth = 2*dpr; g.strokeStyle = "#e0262b";
+  for (let c = 1; c < Cn; c++) for (let r = 0; r < Rn; r++){
+    if (own[r] && own[r][c] !== own[r][c-1]){ g.beginPath(); g.moveTo(d.xs[c]*k, d.ys[r]*k); g.lineTo(d.xs[c]*k, d.ys[r+1]*k); g.stroke(); }
+  }
+}
+
+/* ================= preview & editing ================= */
+const prev = $("prev");
+function selRect(){
+  if (!S.T || !S.selA) return null;
+  return expandRect(S.T, {r0:Math.min(S.selA.r, S.selB.r), r1:Math.max(S.selA.r, S.selB.r), c0:Math.min(S.selA.c, S.selB.c), c1:Math.max(S.selA.c, S.selB.c)});
+}
+function renderPreview(){
+  const T = S.T;
+  if (!T){ prev.hidden = true; prev.innerHTML = ""; $("emptyMsg").hidden = false; return; }
+  const q = selRect(), head = headSafe(T), scale = 1.45;
+  const total = T.w.reduce((a,b)=>a+b, 0);
+  let h = '<colgroup>' + T.w.map(w => '<col style="width:' + Math.max(18, w*scale).toFixed(0) + 'px">').join("") + '</colgroup>';
+  T.rows.forEach((row, r) => {
+    h += '<tr' + (r < head ? ' class="head"' : '') + '>';
+    row.forEach((c, ci) => {
+      if (!c) return;
+      const sel = q && r >= q.r0 && r <= q.r1 && ci >= q.c0 && ci <= q.c1;
+      h += '<td data-r="' + r + '" data-c="' + ci + '"' + (c.rs > 1 ? ' rowspan="' + c.rs + '"' : '') + (c.cs > 1 ? ' colspan="' + c.cs + '"' : '') +
+           (sel ? ' class="sel"' : '') + (c.al !== "left" ? ' style="text-align:' + c.al + '"' : '') + '>' + esc(c.t).replace(/\n/g, "<br>") + '</td>';
+    });
+    h += '</tr>';
+  });
+  prev.innerHTML = h; prev.style.width = Math.max(200, total*scale).toFixed(0) + "px";
+  prev.classList.toggle("noborder", !$("borders").checked);
+  prev.hidden = false; $("emptyMsg").hidden = true;
+}
+let cellDrag = false;
+prev.addEventListener("mousedown", e => {
+  const td = e.target.closest("td[data-r]"); if (!td || td.classList.contains("ed")) return;
+  if (S.editing) commitEdit();
+  const p = {r:+td.dataset.r, c:+td.dataset.c};
+  if (e.shiftKey && S.selA) S.selB = p; else { S.selA = p; S.selB = p; }
+  cellDrag = true; e.preventDefault(); renderPreview(); updateUI();
+});
+prev.addEventListener("mouseover", e => {
+  if (!cellDrag) return;
+  const td = e.target.closest("td[data-r]"); if (!td) return;
+  const p = {r:+td.dataset.r, c:+td.dataset.c};
+  if (!S.selB || S.selB.r !== p.r || S.selB.c !== p.c){ S.selB = p; renderPreview(); updateUI(); }
+});
+document.addEventListener("mouseup", () => { cellDrag = false; });
+prev.addEventListener("dblclick", e => { const td = e.target.closest("td[data-r]"); if (td) startEdit(+td.dataset.r, +td.dataset.c); });
+function startEdit(r, c){
+  const td = prev.querySelector('td[data-r="' + r + '"][data-c="' + c + '"]'); if (!td) return;
+  S.editing = {r, c, before:S.T.rows[r][c].t};
+  td.classList.add("ed"); td.contentEditable = "true"; td.focus();
+  const rg = document.createRange(); rg.selectNodeContents(td); rg.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(rg);
+  td.onkeydown = ev => {
+    if (ev.key === "Enter" && !ev.shiftKey){ ev.preventDefault(); commitEdit(); }
+    else if (ev.key === "Escape"){ ev.preventDefault(); cancelEdit(); }
+  };
+  td.onblur = () => commitEdit();
+}
+function commitEdit(){
+  const ed = S.editing; if (!ed) return; S.editing = null;
+  const td = prev.querySelector("td.ed");
+  const v = td ? td.innerText.replace(/\r/g, "").replace(/[ \t]+\n/g, "\n").replace(/\n{2,}/g, "\n").trim() : ed.before;
+  if (v !== ed.before) edit(T => { T.rows[ed.r][ed.c].t = v; return T; }, "Isi sel diubah.");
+  else renderPreview();
+}
+function cancelEdit(){ S.editing = null; renderPreview(); }
+
+$("tools").addEventListener("click", e => {
+  const b = e.target.closest("button[data-op]"); if (!b || b.disabled) return;
+  const op = b.dataset.op, q = selRect();
+  if (op === "undo") return undo();
+  if (op === "redo") return redo();
+  if (!S.T) return;
+  const [R, C] = dims(S.T);
+  if (op === "merge" && q) edit(T => opMerge(T, q), "Sel digabungkan.");
+  else if (op === "split" && q) edit(T => opSplit(T, q), "Sel gabungan dipisahkan.");
+  else if (op === "mergeRows" && q) edit(T => opMergeRows(T, q.r0, q.r1), "Isi " + (q.r1 - q.r0 + 1) + " baris disatukan.");
+  else if (op === "addRow") edit(T => opInsertRow(T, q ? q.r1 + 1 : R), "Baris kosong ditambahkan.");
+  else if (op === "addCol") edit(T => opInsertCol(T, q ? q.c1 + 1 : C), "Kolom kosong ditambahkan.");
+  else if (op === "delRow" && q){ edit(T => opDeleteRows(T, q.r0, q.r1), (q.r1 - q.r0 + 1) + " baris dihapus."); }
+  else if (op === "delCol" && q){ edit(T => opDeleteCols(T, q.c0, q.c1), (q.c1 - q.c0 + 1) + " kolom dihapus."); }
+  else if (op === "head" && q) edit(T => { T.head = (T.head === q.r1 + 1) ? q.r0 : q.r1 + 1; T.head = headSafe(T); return T; }, "Baris judul diperbarui.");
+});
+$("appendBtn").onclick = async () => {
+  if (!S.T) return;
+  S.appendBase = clone(S.T);
+  status("Mode tabel bersambung: klik kotak hijau (atau seret kotak) pada tabel lanjutan. Barisnya akan ditambahkan di bawah tabel ini.", "ok", [{label:"Batal", fn:cancelAppend}]);
+  if (S.n < S.N) await gotoPage(S.n + 1); else { S.sel = null; S.det = null; draw(); }
+  updateHint(); updateUI();
+};
+function cancelAppend(){ S.appendBase = null; status("Mode tabel bersambung dibatalkan.", "ok"); updateHint(); updateUI(); }
+$("newBtn").onclick = () => {
+  if (!S.T) return;
+  pushHist(); S.T = null; S.appendBase = null; S.sel = null; S.det = null; S.selA = S.selB = null; S.dirty = false;
+  draw(); renderPreview(); updateHint(); updateUI();
+  status("Tabel dikosongkan. Pilih tabel baru di PDF.", "ok", [{label:"Undo", fn:undo}]);
+};
+
+/* ================= copy ================= */
+function fontCss(){
+  const f = $("font").value, z = $("fsize").value;
+  return (f ? "font-family:'" + f + "',serif;" : "") + (z ? "font-size:" + z + "pt;" : "");
+}
+function buildHtml(){
+  const T = S.T, borders = $("borders").checked, bold = $("bold").checked, font = fontCss();
+  const total = T.w.reduce((a,b)=>a+b, 0), scale = total > 453 ? 453 / total : 1;
+  const w = T.w.map(x => Math.round(x * scale * 10) / 10);
+  const bd = borders ? "border:0.5pt solid #000000;" : "border:none;";
+  const head = headSafe(T);
+  // <thead> only for a single header row: ONLYOFFICE moves thead rows into the tbody with a loop that
+  // skips every second row (sdkjs common/wordcopypaste.js, PasteProcessor._StartExecuteTable), so a
+  // 2-row header lost its second row there. One header row is safe and keeps Word's "repeat header row".
+  const thead = head === 1 && !toRects(T).some(q => q.r0 === 0 && q.r1 >= 1);
+  let h = '<meta charset="utf-8"><table border="' + (borders ? 1 : 0) + '" cellspacing="0" cellpadding="0" style="border-collapse:collapse;' + bd + 'width:' + w.reduce((a,b)=>a+b,0).toFixed(1) + 'pt">';
+  h += "<colgroup>" + w.map(x => '<col width="' + Math.round(x*4/3) + '" style="width:' + x + 'pt">').join("") + "</colgroup>";
+  h += thead ? "<thead>" : "<tbody>";
+  T.rows.forEach((row, r) => {
+    if (thead && r === 1) h += "</thead><tbody>";
+    const isHead = r < head;
+    h += "<tr>";
+    row.forEach((c, ci) => {
+      if (!c) return;
+      const cw = w.slice(ci, ci + c.cs).reduce((a,b)=>a+b, 0);
+      const al = c.al && c.al !== "left" ? "text-align:" + c.al + ";" : "";
+      const st = bd + "padding:1pt 4pt;vertical-align:" + (isHead ? "middle" : "top") + ";width:" + cw.toFixed(1) + "pt;" + al + font + (isHead && bold ? "font-weight:bold;" : "");
+      const paras = (c.t || "").split("\n");
+      const body = paras.map(p => '<p style="margin:0;' + al + font + (isHead && bold ? "font-weight:bold;" : "") + '">' + (p ? esc(p) : "&nbsp;") + "</p>").join("");
+      h += "<td" + (c.cs > 1 ? ' colspan="' + c.cs + '"' : "") + (c.rs > 1 ? ' rowspan="' + c.rs + '"' : "") + ' width="' + Math.round(cw*4/3) + '" valign="' + (isHead ? "middle" : "top") + '" style="' + st + '">' + body + "</td>";
+    });
+    h += "</tr>";
+  });
+  return h + (thead && T.rows.length === 1 ? "</thead></table>" : "</tbody></table>");
+}
+function buildTsv(){ return S.T.rows.map(r => r.map(c => c ? (c.t || "").replace(/[\t\r\n]+/g, " ") : "").join("\t")).join("\n"); }
+async function copy(html, text){
+  let done = false;
+  const h = ev => { if (html) ev.clipboardData.setData("text/html", html); ev.clipboardData.setData("text/plain", text); ev.preventDefault(); done = true; };
+  document.addEventListener("copy", h);
+  try{ const ta = $("cliphelper"); ta.value = text || " "; ta.select(); document.execCommand("copy"); }catch(e){}
+  document.removeEventListener("copy", h);
+  if (done) return true;
+  try{
+    if (html && window.ClipboardItem){ await navigator.clipboard.write([new ClipboardItem({"text/html":new Blob([html], {type:"text/html"}), "text/plain":new Blob([text], {type:"text/plain"})})]); return true; }
+    await navigator.clipboard.writeText(text); return true;
+  }catch(e){ return false; }
+}
+$("copyHtml").onclick = async () => {
+  if (S.editing) commitEdit();
+  if (!S.T){ status("Belum ada tabel untuk disalin.", "warn"); return; }
+  const ok = await copy(buildHtml(), buildTsv());
+  S.copied = ok; updateUI();
+  status(ok ? "Tabel tersalin. Sekarang klik di dokumen OnlyOffice atau Word, lalu tekan Ctrl+V." : "Browser memblokir penyalinan otomatis. Blok tabel di pratinjau dengan mouse lalu tekan Ctrl+C.", ok ? "ok" : "warn");
+};
+$("copyTsv").onclick = async () => {
+  if (!S.T){ status("Belum ada tabel untuk disalin.", "warn"); return; }
+  const ok = await copy(null, buildTsv());
+  status(ok ? "Teks dipisah Tab tersalin. Cocok untuk Excel, atau di OnlyOffice: tempel, blok, lalu Tabel → Konversi teks ke tabel (pemisah: Tab)." : "Browser memblokir penyalinan otomatis.", ok ? "ok" : "warn");
+};
+
+/* ================= settings ================= */
+$("gap").addEventListener("input", e => { $("gapV").textContent = (+e.target.value).toFixed(1); });
+$("gap").addEventListener("change", () => { if (S.sel){ S.manual.cols = null; detect(); } });
+$("contMode").onchange = () => { if (S.sel) detect(); };
+$("useRul").onchange = () => { if (S.sel){ S.manual = {cols:null, rows:null}; detect(); } };
+$("borders").onchange = () => renderPreview();
+
+/* ================= status, hints, step indicator ================= */
+function status(msg, cls, actions){
+  const s = $("status"); s.textContent = msg; s.className = cls || "";
+  for (const a of actions || []){ const l = document.createElement("a"); l.textContent = a.label; l.onclick = a.fn; s.appendChild(document.createTextNode(" ")); s.appendChild(l); }
+}
+function alertMsg(msg, cls){ status(msg, cls); const d = $("drop"); if (d) d.querySelector("p").textContent = msg; }
+function updateHint(){
+  const h = $("hint"); if (!S.pdf) return;
+  let msg, warn = false;
+  const pre = S.appendBase ? "Tabel bersambung: " : "";
+  if (!S.items.length){ msg = "Halaman ini tidak memiliki teks (kemungkinan hasil pindaian/gambar). Tool ini belum mendukung OCR."; warn = true; }
+  else if (S.sel && S.det){
+    msg = S.lineMode === "col"
+      ? "Garis merah = batas kolom. Kalau ada yang salah, klik di dalam kotak biru untuk menambah garis kolom, atau klik garis merah untuk menghapusnya."
+      : "Garis biru = batas baris. Klik di dalam kotak biru untuk menambah garis baris, atau klik garis biru untuk menghapusnya.";
+  }
+  else if (S.tables.length) msg = pre + "Ditemukan " + S.tables.length + " tabel di halaman ini (kotak hijau). Klik kotak untuk mengambil tabel, atau seret kotak sendiri.";
+  else msg = pre + "Seret kotak di sekeliling tabel. Tidak ada tabel bergaris di halaman ini — klik “Tabel berikutnya ▶” untuk mencarinya.";
+  h.textContent = msg; h.className = "hint" + (warn ? " warn" : "");
+  $("lineTools").hidden = !(S.sel && S.det);
+}
+function updateUI(){
+  const has = !!S.T, q = selRect();
+  const step = !has ? 1 : (S.copied ? 3 : 2);
+  ["st1","st2","st3"].forEach((id, i) => { const el = $(id); el.classList.toggle("on", step === i+1); el.classList.toggle("done", step > i+1); });
+  $("copyHtml").disabled = !has; $("appendBtn").disabled = !has; $("newBtn").disabled = !has;
+  const multi = q && (q.r1 > q.r0 || q.c1 > q.c0);
+  const spanSel = q && toRects(S.T).some(p => (p.r1 > p.r0 || p.c1 > p.c0) && !(p.r1 < q.r0 || p.r0 > q.r1 || p.c1 < q.c0 || p.c0 > q.c1));
+  const en = {merge:multi, split:spanSel, mergeRows:q && q.r1 > q.r0, addRow:has, addCol:has, delRow:!!q, delCol:!!q, head:!!q, undo:S.hist.length > 0, redo:S.redo.length > 0};
+  document.querySelectorAll("#tools button[data-op]").forEach(b => { b.disabled = !en[b.dataset.op]; });
+  $("selHint").hidden = !has;
+}
+document.addEventListener("keydown", e => {
+  if (!S.pdf) return;
+  const inField = e.target.closest("input,textarea,select,[contenteditable=true]");
+  if ((e.ctrlKey || e.metaKey) && !inField){
+    const k = e.key.toLowerCase();
+    if (k === "z" && !e.shiftKey){ e.preventDefault(); undo(); return; }
+    if (k === "y" || (k === "z" && e.shiftKey)){ e.preventDefault(); redo(); return; }
+  }
+  if (inField || e.target.closest("button,a,summary,dialog")) return;
+  if ((e.key === "Delete" || e.key === "Backspace") && selRect()){
+    e.preventDefault(); const q = selRect();
+    edit(T => { for (const p of toRects(T)) if (p.r0 >= q.r0 && p.r1 <= q.r1 && p.c0 >= q.c0 && p.c1 <= q.c1) T.rows[p.r0][p.c0].t = ""; return T; }, "Isi sel dikosongkan.");
+    return;
+  }
+  if ((e.key === "Enter" || e.key === "F2") && S.selA){ e.preventDefault(); startEdit(S.selA.r, S.selA.c); return; }
+  if (e.key === "PageDown") gotoPage(S.n + 1);
+  if (e.key === "PageUp") gotoPage(S.n - 1);
+});
+
+/* ================= release notes ================= */
+const NOTES_KEY = "perapihTabel.lastSeenVersion";
+function inlineMd(s){ return esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*([^*]+)\*/g, "<i>$1</i>"); }
+function parseNotes(md){
+  md = md.replace(/<!--[\s\S]*?-->/g, "");
+  const out = [];
+  for (const part of md.split(/^## /m).slice(1)){
+    const lines = part.split(/\r?\n/), hd = lines.shift().split("|").map(s => s.trim());
+    out.push({ver:hd[0], date:hd[1] || "", title:hd[2] || "", body:lines});
+  }
+  return out;
+}
+function notesHtml(rel, seen){
+  let found = false;
+  return rel.map(r => {
+    if (r.ver === seen) found = true;
+    const isNew = seen && !found;
+    let h = '<div class="rel"><h3>' + esc(r.ver) + " — " + inlineMd(r.title) + (isNew ? '<span class="new">BARU</span>' : "") + '</h3><div class="meta">' + esc(r.date) + "</div>";
+    let depth = 0, para = [];
+    const flushP = () => { if (para.length){ h += "<p>" + inlineMd(para.join(" ")) + "</p>"; para = []; } };
+    const setDepth = d => { while (depth < d){ h += "<ul>"; depth++; } while (depth > d){ h += "</ul>"; depth--; } };
+    for (const line of r.body){
+      const m = line.match(/^(\s*)- (.*)$/);
+      if (/^### /.test(line)){ flushP(); setDepth(0); h += "<h4>" + inlineMd(line.slice(4)) + "</h4>"; }
+      else if (m){ flushP(); setDepth(Math.floor(m[1].length / 2) + 1); h += "<li>" + inlineMd(m[2]) + "</li>"; }
+      else if (!line.trim()){ flushP(); setDepth(0); }
+      else { setDepth(0); para.push(line.trim()); }
+    }
+    flushP(); setDepth(0);
+    return h + "</div>";
+  }).join("");
+}
+const lsGet = k => { try{ return localStorage.getItem(k); }catch(e){ return null; } };
+const lsSet = (k, v) => { try{ localStorage.setItem(k, v); }catch(e){} };
+const RELEASES = parseNotes(($("releaseNotes").textContent || ""));
+const LATEST = RELEASES.length ? RELEASES[0].ver : "V?";
+$("verTxt").textContent = LATEST;
+$("verDot").hidden = lsGet(NOTES_KEY) === LATEST;
+$("verBtn").onclick = () => {
+  $("notesBody").innerHTML = notesHtml(RELEASES, lsGet(NOTES_KEY));
+  lsSet(NOTES_KEY, LATEST); $("verDot").hidden = true;
+  const d = $("notesDlg"); if (d.showModal) d.showModal(); else d.setAttribute("open", "");
+};
+$("notesClose").onclick = () => { const d = $("notesDlg"); if (d.close) d.close(); else d.removeAttribute("open"); };
+
+if (!lib) alertMsg("Pustaka PDF gagal dimuat. Periksa koneksi internet lalu muat ulang halaman.", "warn");
+updateUI();
+/* hooks for automated tests */
+window.__api = {
+  S, detect, gotoPage, buildHtml, buildTsv, undo, redo,
+  selectPt: (x0, y0, x1, y1) => selectBox({x0, y0, x1, y1}),
+  pickTable: i => selectBox(selFor(S.tables[i])),
+  table: () => S.T ? {head:S.T.head, w:S.T.w, text:textGrid(S.T), spans:toRects(S.T).filter(q => q.r1 > q.r0 || q.c1 > q.c0).map(q => [q.r0, q.c0, q.r1 - q.r0 + 1, q.c1 - q.c0 + 1, q.cell.t]), al:S.T.rows.map(r => r.map(c => c ? c.al : null))} : null,
+  op: (name, r0, c0, r1, c1) => { S.selA = {r:r0, c:c0}; S.selB = {r:r1, c:c1}; updateUI(); document.querySelector('#tools button[data-op="' + name + '"]').click(); },
+  releases: RELEASES
+};
+})();
+</script>
+</body>
+</html>

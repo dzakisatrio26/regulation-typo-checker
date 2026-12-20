@@ -28,19 +28,23 @@ Header tambahan untuk file besar yang diperiksa per bagian (halaman web):
 GET /api/check mengembalikan konfigurasi server: {"ocr_enabled", "max_upload_mb"}.
 
 Dipakai sebagai Vercel Python Function (class `handler`), atau dijalankan
-langsung untuk uji lokal - menyajikan public/index.html di http://localhost:8000:
+langsung untuk uji lokal - menyajikan web di public/ (index.html, typo.html, tabel.html) di http://localhost:8000:
 
     .\\.venv\\Scripts\\python api\\check.py
 """
 
 import base64
+import hashlib
 import importlib.util
 import json
 import os
+import pickle
 import re
 import sys
 import tempfile
 import time
+import zlib
+from collections import OrderedDict
 from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -64,6 +68,44 @@ def _load_detector():
 
 
 td = _load_detector()
+
+
+class OcrCache:
+    """
+    Hasil OCR tahap 1 (ocr_signatures) untuk dipakai tahap 2 (check_pdf) atas
+    bagian PDF yang sama: tanpa ini, dokumen scan besar di-OCR dua kali. Hanya di
+    memori (tidak ditulis ke disk), dikunci hash isi PDF, sekali ambil langsung
+    dihapus, dan dibatasi umur serta jumlah halaman.
+    """
+
+    def __init__(self, max_pages: int = 2000, max_age: float = 3600):
+        self.max_pages, self.max_age = max_pages, max_age
+        self._items = OrderedDict()  # hash -> (waktu, jumlah halaman, data terkompresi)
+
+    def _evict(self) -> None:
+        oldest = time.monotonic() - self.max_age
+        while self._items:
+            stored, _, _ = next(iter(self._items.values()))
+            if stored >= oldest and sum(item[1] for item in self._items.values()) <= self.max_pages:
+                return
+            self._items.popitem(last=False)
+
+    def put(self, data: bytes, pages: dict) -> None:
+        if pages:
+            key = hashlib.sha256(data).digest()
+            self._items.pop(key, None)
+            self._items[key] = (time.monotonic(), len(pages), zlib.compress(pickle.dumps(pages)))
+        self._evict()
+
+    def take(self, data: bytes) -> dict:
+        self._evict()
+        if not self._items:
+            return {}
+        item = self._items.pop(hashlib.sha256(data).digest(), None)
+        return pickle.loads(zlib.decompress(item[2])) if item else {}
+
+
+ocr_cache = OcrCache()
 
 
 @lru_cache(maxsize=1)
@@ -109,13 +151,16 @@ def ocr_signatures(filename: str, data: bytes, progress=None) -> dict:
     if progress is not None:
         progress("load", 0, 1, "")
     dict_set, dict_list, categories, stemmer, ocr_enabled = _resources()
+    ocr_pages = {}
     with tempfile.TemporaryDirectory() as tmp:
         pdf_path = Path(tmp) / filename
         pdf_path.write_bytes(data)
         with td.fitz.open(pdf_path) as doc:
             analysis = td.analyze_pdf(
-                doc, pdf_path, dict_set, dict_list, stemmer, categories, ocr_enabled=ocr_enabled, progress=progress
+                doc, pdf_path, dict_set, dict_list, stemmer, categories, ocr_enabled=ocr_enabled, progress=progress,
+                ocr_pages=ocr_pages,
             )
+    ocr_cache.put(data, ocr_pages)
     return {
         "file": filename,
         "ocr_signatures": analysis.ocr_signatures,
@@ -147,7 +192,7 @@ def check_pdf(filename: str, data: bytes, progress=None, ocr_confusions=None) ->
         output_dir.mkdir()
         summary = td.process_pdf(
             pdf_path, output_dir, dict_set, dict_list, stemmer, categories, ocr_enabled=ocr_enabled, progress=progress,
-            ocr_confusions=ocr_confusions,
+            ocr_confusions=ocr_confusions, ocr_pages=ocr_cache.take(data),
         )
         stem = pdf_path.stem
         rows = td.pd.read_csv(output_dir / f"{stem}_typos.csv", encoding="utf-8-sig").fillna("")
@@ -253,14 +298,16 @@ class handler(BaseHTTPRequestHandler):
 
 
 class LocalHandler(handler):
-    """Server uji lokal: GET / -> public/index.html (+ release-notes.md), POST /api/check -> typo checker."""
+    """Server uji lokal: GET / -> public/index.html (pilihan alat), typo.html, tabel.html, release-notes.md;
+    POST /api/check -> typo checker."""
 
     def do_GET(self):
         path = urlparse(self.path).path
         if path == "/api/check":
             return super().do_GET()
         # File statis di public/ (Vercel menyajikannya otomatis).
-        static = {"/": "index.html", "/index.html": "index.html", "/release-notes.md": "release-notes.md"}
+        static = {"/": "index.html", "/index.html": "index.html", "/typo.html": "typo.html",
+                  "/tabel.html": "tabel.html", "/release-notes.md": "release-notes.md"}
         if path not in static:
             self.send_error(404)
             return

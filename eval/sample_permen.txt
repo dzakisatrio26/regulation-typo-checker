@@ -1,0 +1,86 @@
+# Sampel acak PDF Permen berteks asli (seed=20261215, maks. 12 per kementerian, 2-80 halaman).
+# Kosakata Permen tidak ikut leksikon korpus (UU/PP/Perpres): dipakai mengukur alarm palsu.
+D:\STEALIEN\project verificator\Peraturan_0911\PERMEN ESDM\Tahun 2025\Permenesdm Nomor 1 Tahun 2025.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMEN ESDM\Tahun 2024\pmesdm13-2024.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMEN ESDM\Tahun 2025\Permenesdm Nomor 11 Tahun 2025.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMEN ESDM\Tahun 2024\pmesdm12-2024.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMEN ESDM\Tahun 2024\pmesdm07-2024.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMEN ESDM\Tahun 2024\pmesdm01-2024.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMEN ESDM\Tahun 2025\Permenesdm Nomor 4 Tahun 2025.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMEN ESDM\Tahun 2025\Permenesdm Nomor 14 Tahun 2025.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMEN ESDM\Tahun 2025\pmesdm16-2025.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMEN ESDM\Tahun 2024\pmesdm06-2024.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMEN ESDM\Tahun 2025\Permenesdm Nomor 10 Tahun 2025.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMEN ESDM\Tahun 2026\Permenesdm Nomor 5 Tahun 2026.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMEN KESEHATAN\Tahun 2025\Permenkes Nomor 5 Tahun 2025.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMEN KESEHATAN\Tahun 2024\Permenkes Nomor 8 Tahun 2024.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMEN KESEHATAN\Tahun 2026\Permenkes Nomor 3 Tahun 2026.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMEN KESEHATAN\Tahun 2024\Permenkes Nomor 9 Tahun 2024.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMEN KESEHATAN\Tahun 2024\Permenkes Nomor 4 Tahun 2024.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMEN KESEHATAN\Tahun 2026\Permenkes Nomor 1 Tahun 2026.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMEN KESEHATAN\Tahun 2024\Permenkes Nomor 15 Tahun 2024.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMEN KESEHATAN\Tahun 2025\Permenkes Nomor 9 Tahun 2025.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMEN KESEHATAN\Tahun 2025\Permenkes Nomor 15 Tahun 2025.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMEN KESEHATAN\Tahun 2024\Permenkes Nomor 21 Tahun 2024.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMEN KESEHATAN\Tahun 2025\Permenkes Nomor 17 Tahun 2025.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMEN KESEHATAN\Tahun 2024\Permenkes Nomor 10 Tahun 2024.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMEN PANRB\Tahun 2025\Permenpanrb Nomor 2 Tahun 2025.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMEN PANRB\Tahun 2026\Permenpanrb Nomor 3 Tahun 2026.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMEN PANRB\Tahun 2024\Permenpanrb Nomor 21 Tahun 2024.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMEN PANRB\Tahun 2025\Permenpanrb Nomor 8 Tahun 2025.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMEN PANRB\Tahun 2025\Permenpanrb Nomor 7 Tahun 2025.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMEN PANRB\Tahun 2024\Permenpanrb Nomor 16 Tahun 2024.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMEN PANRB\Tahun 2025\Permenpanrb Nomor 4 Tahun 2025.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMEN PANRB\Tahun 2024\Permenpanrb Nomor 4 Tahun 2024.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMEN PANRB\Tahun 2024\Permenpanrb Nomor 20 Tahun 2024.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMEN PANRB\Tahun 2025\Permenpanrb Nomor 10 Tahun 2025.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMEN PANRB\Tahun 2025\Permenpanrb Nomor 20 Tahun 2025.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMEN PANRB\Tahun 2025\Permenpanrb Nomor 19 Tahun 2025.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENDAG\Tahun 2025\permendag-no-38-tahun-2025.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENDAG\Tahun 2026\permendag-no-3-tahun-2026.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENDAG\Tahun 2025\permendag-no-28-tahun-2025.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENDAG\Tahun 2026\permendag-no-7-tahun-2026.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENDAG\Tahun 2025\permendag-no-40-tahun-2025.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENDAG\Tahun 2025\permendag-no-46-tahun-2025.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENDAG\Tahun 2025\permendag-no-27-tahun-2025.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENDAG\Tahun 2026\permendag-no-14-tahun-2026.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENDAG\Tahun 2026\permendag-no-2-tahun-2026.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENDAG\Tahun 2025\permendag-no-13-tahun-2025.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENDAG\Tahun 2025\permendag-no-26-tahun-2025.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENDAG\Tahun 2026\permendag-no-9-tahun-2026.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENHUB\Tahun 2024\Permenhub Nomor 15 Tahun 2024.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENHUB\Tahun 2024\Permenhub Nomor 34 Tahun 2024.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENHUB\Tahun 2024\Permenhub Nomor 25 Tahun 2024.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENHUB\Tahun 2024\Permenhub Nomor 21 Tahun 2024.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENHUB\Tahun 2026\Permenhub Nomor 3 Tahun 2026.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENHUB\Tahun 2024\Permenhub Nomor 9 Tahun 2024.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENHUB\Tahun 2024\Permenhub Nomor 27 Tahun 2024.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENHUB\Tahun 2024\Permenhub Nomor 4 Tahun 2024.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENHUB\Tahun 2025\Permenhub Nomor 8 Tahun 2025.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENHUB\Tahun 2024\Permenhub Nomor 5 Tahun 2024.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENHUB\Tahun 2026\Permenhub Nomor 2 Tahun 2026.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENHUB\Tahun 2024\Permenhub Nomor 17 Tahun 2024.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENKEU\Tahun 2025\Peraturan_Menteri_Keuangan_Nomor_78_Tahun_2025.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENKEU\Tahun 2025\Permenkeu Nomor 47 Tahun 2025.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENKEU\Tahun 2025\Permenkeu Nomor 9 Tahun 2025.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENKEU\Tahun 2025\Permenkeu Nomor 37 Tahun 2025.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENKEU\Tahun 2025\72 TH 2025.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENKEU\Tahun 2025\Permenkeu Nomor 36 Tahun 2025.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENKEU\Tahun 2025\Permenkeu Nomor 41 Tahun 2025.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENKEU\Tahun 2025\Permenkeu Nomor 22 Tahun 2025.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENKEU\Tahun 2025\67 th 2025.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENKEU\Tahun 2025\1770017435_pmk_80_tahun_2025.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENKEU\Tahun 2025\Permenkeu Nomor 35 Tahun 2025.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENKEU\Tahun 2025\73 th 2024.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENKUM\Tahun 2025\Permenkum Nomor 32 Tahun 2025.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENKUM\Tahun 2024\Permenkumham Nomor 6 Tahun 2024.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENKUM\Tahun 2025\Permenkum Nomor 35 Tahun 2025.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENKUM\Tahun 2022\Permenkumham Nomor 21 Tahun 2022.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENKUM\Tahun 2025\Permenkum Nomor 7 Tahun 2025.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENKUM\Tahun 2025\Permenkum Nomor 40 Tahun 2025.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENKUM\Tahun 2023\permenkumham no 6 tahun 2023.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENKUM\Tahun 2025\Permenkum Nomor 22 Tahun 2025.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENKUM\Tahun 2025\Permenkum Nomor 47 Tahun 2025.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENKUM\Tahun 2024\Permenkumham Nomor 8 Tahun 2024.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENKUM\Tahun 2022\Permenkumham Nomor 22 Tahun 2022.pdf
+D:\STEALIEN\project verificator\Peraturan_0911\PERMENKUM\Tahun 2025\Permenkum Nomor 28 Tahun 2025.pdf

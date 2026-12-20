@@ -13,9 +13,15 @@ palsu per 1.000 kata = laju tanda pada butir negatif x posisi confusion set per
 1.000 kata (dari benchmark_stats.json).
 
     .venv\\Scripts\\python eval\\realword\\run.py
+    .venv\\Scripts\\python eval\\realword\\run.py --compact   # model dictionary/ yang dipakai detektor
+
+--compact menilai benchmark dengan RealWordModel dari typoDetectorV0.0.py
+(model ringkas hasil build_ngrams.py --export), sehingga threshold yang
+dikalibrasi sama persis dengan yang dipakai detektor (REAL_WORD_THRESHOLD).
 """
 
 import argparse
+import importlib.util
 import json
 import math
 import pickle
@@ -78,14 +84,22 @@ def main():
     parser.add_argument("--data", type=Path, default=ROOT / "tmp" / "realword")
     parser.add_argument("--report", type=Path, default=ROOT / "tmp" / "realword" / "results.json")
     parser.add_argument("--write-bert-ids", action="store_true", help="Tulis bert_ids.json untuk bert_score.py lalu keluar")
+    parser.add_argument("--compact", action="store_true", help="pakai model ringkas dictionary/ (RealWordModel)")
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
 
     items = [json.loads(line) for line in (args.data / "benchmark.jsonl").read_text(encoding="utf-8").splitlines()]
     stats = json.loads((args.data / "benchmark_stats.json").read_text(encoding="utf-8"))
     per_1000 = stats["positions_per_1000_words"]
-    with open(args.data / "ngrams.pkl", "rb") as fh:
-        score = trigram_scorer(pickle.load(fh))
+    model = None
+    if args.compact:
+        spec = importlib.util.spec_from_file_location("typo_detector", ROOT / "typoDetectorV0.0.py")
+        td = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(td)
+        model = td.RealWordModel.load(ROOT / "dictionary")
+    else:
+        with open(args.data / "ngrams.pkl", "rb") as fh:
+            score = trigram_scorer(pickle.load(fh))
     bert_path = args.data / "bert_scores.jsonl"
     bert, bert_random = {}, set()
     if (args.data / "bert_ids.json").exists():
@@ -94,9 +108,15 @@ def main():
         bert = {row["id"]: row["pll"] for row in map(json.loads, bert_path.read_text(encoding="utf-8").splitlines())}
 
     for item in items:
-        candidates = [item["shown"]] + item["alternatives"]
-        trigram_scores = {c: score(item["left"], c, item["right"]) for c in candidates}
-        item["tri"], item["best"] = margin(trigram_scores, item["shown"], item["alternatives"])
+        if model is not None:
+            if item["shown"] in model.partners:
+                _, item["best"], item["tri"] = model.margins([item["left"], item["shown"], item["right"]], [1])[0]
+            else:
+                item["tri"], item["best"] = -math.inf, ""
+        else:
+            candidates = [item["shown"]] + item["alternatives"]
+            trigram_scores = {c: score(item["left"], c, item["right"]) for c in candidates}
+            item["tri"], item["best"] = margin(trigram_scores, item["shown"], item["alternatives"])
         if item["id"] in bert:
             item["bert"], item["bert_best"] = margin(bert[item["id"]], item["shown"], item["alternatives"])
     split_a = [item for item in items if item["split"] == "A"]

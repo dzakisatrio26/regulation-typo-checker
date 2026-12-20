@@ -1,0 +1,37 @@
+# Kata sah yang jarang/tidak ada di korpus peraturan dan berjarak satu huruf dari kata
+# umum. Tanpa daftar ini kata tersebut ditandai TYPO REVIEW oleh aturan typo lemah (entri
+# KBBI langka, bentuk lolos stemmer, kata pendek). Satu kata per baris, huruf kecil.
+alangkah
+analitis
+angsa
+anyaman
+bahas
+belut
+bugar
+ibn
+kakap
+kakinya
+kelab
+koral
+masing
+melata
+menalak
+menghidangkan
+pacuan
+pembiasaan
+penambatan
+penyetopan
+penyusuan
+perkenaan
+permodelan
+rerata
+samanya
+senang
+silat
+sisir
+tatah
+terluka
+tindik
+tuangan
+ukiran
+ulasan

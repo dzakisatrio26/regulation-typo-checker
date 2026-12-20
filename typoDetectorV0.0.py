@@ -9,23 +9,28 @@ Lihat typo_detector_v0.md untuk spesifikasi dasar (V0).
 import argparse
 import bisect
 import csv
-import io
+import hashlib
+import json
+import math
 import os
 import re
 import sys
+import threading
 import unicodedata
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from datetime import date
 from pathlib import Path
 from typing import Callable, Optional
 
 import fitz
+import numpy as np
 import pandas as pd
 import pytesseract
 from PIL import Image
 from rapidfuzz import fuzz, process
-from rapidfuzz.distance import Levenshtein
+from rapidfuzz.distance import OSA, Levenshtein
 from Sastrawi.Dictionary.ArrayDictionary import ArrayDictionary
 from Sastrawi.Stemmer.Stemmer import Stemmer
 from Sastrawi.Stemmer.StemmerFactory import StemmerFactory
@@ -77,6 +82,16 @@ REOCR_TEXT_LAYER = True
 # terlalu pendek: kata Inggris "single" kebetulan transposisi dari "singel").
 TRANSPOSITION_MIN_LENGTH = 7
 SUGGESTION_ALTERNATIVES = 3  # jumlah kandidat saran (1 utama + alternatif) di CSV
+
+# Indeks saran (SuggestionIndex, algoritma symmetric delete dari SymSpell): kata
+# di kolam saran yang berjarak edit <= N. Awalan PREFIX huruf saja yang
+# diindeks; jaraknya diverifikasi atas kata utuh.
+SUGGESTION_MAX_DISTANCE = 2
+SUGGESTION_PREFIX_LENGTH = 7
+# Mulai panjang ini kata berjarak 3 masih bisa mencapai fuzz.ratio >=
+# REVIEW_THRESHOLD ("dipersuahaan-perusahaan"), jadi token yang tidak ditemukan
+# di indeks masih dicari dengan pemindaian penuh.
+SUGGESTION_FULL_SCAN_LENGTH = 11
 
 # Panjang minimal tiap bagian saat memecah token gabungan ("latarbelakang" ->
 # "latar belakang") atau memeriksa bagian kata bertanda hubung. Di bawah 3
@@ -137,6 +152,37 @@ COMMON_WORD_MIN_DOCS = 100
 # identik, nama tempat di tabel ("Sangata" 50x) berulang.
 COMMON_TYPO_MAX_REPEATS = 2
 
+# V2.6: recall typo satu huruf (diukur dengan eval/nonword). fuzz.ratio memberi
+# satu substitusi pada kata 5-8 huruf skor 80-87,5, selalu di bawah
+# REVIEW_THRESHOLD, sehingga "dengsn", "bebetapa", "undsng" dibuang. Kandidat di
+# bawah ambang kini diperiksa dengan jarak edit ke kolam saran (KBBI + bentuk
+# berimbuhan korpus); kata >= NEAR_MISS_LONG_LENGTH huruf boleh berjarak
+# NEAR_MISS_LONG_DISTANCE dari kata umum.
+NEAR_MISS_LONG_LENGTH = 9
+NEAR_MISS_LONG_DISTANCE = 2
+# Kata 3-4 huruf (di bawah MIN_WORD_LENGTH) yang berjarak satu huruf dari kata
+# umum dan tidak pernah muncul di korpus: "yng", "untk", "atua", "Dcsa".
+SHORT_WORD_MIN_LENGTH = 3
+# Bentuk berimbuhan korpus yang masuk kolam saran ("diperkirakan" tidak ada di
+# KBBI): valid, muncul di >= SUGGESTION_MIN_DOCS dokumen, dan bukan typo yang
+# ter-copy-paste, yaitu tidak berjarak satu huruf dari kata umum yang
+# SUGGESTION_TYPO_DF_RATIO kali lebih sering ("peratuan" 24 dokumen vs
+# peraturan 4.463, "dangan", "pemeritah" lolos stemmer).
+SUGGESTION_MIN_DOCS = 20
+SUGGESTION_TYPO_DF_RATIO = 20
+# Token yang muncul di korpus belum tentu sah: "yng" (6 dokumen), "untk",
+# "dangan", "pemeritah" ter-copy-paste lintas dokumen. Kata pendek dan bentuk
+# yang hanya lolos stemmer tetap diperiksa kalau kata umum berjarak satu huruf
+# darinya >= CORPUS_TYPO_DF_RATIO kali lebih sering. Kata sah yang paling dekat
+# ke ambang ini: "tegasnya" (147x tugasnya), "teratas" (108x terbatas).
+CORPUS_TYPO_DF_RATIO = 200
+# Jenis peraturan yang membentuk leksikon korpus. Hanya di dokumen jenis ini
+# "entri KBBI yang tidak ada di korpus" menjadi petunjuk typo: pada 84 Permen
+# aturan itu menandai 32 kata dan hampir semuanya sah ("angsa", "silat",
+# "ukiran"), pada 142 UU/PP/Perpres tidak ada alarm palsu. Jenis dibaca dari
+# metadata judul; tidak terbaca = aturan tidak dipakai.
+CORPUS_DOCUMENT_TYPES = {"UU", "UUDRT", "PERPU", "PP", "PERPRES"}
+
 # Spasi kontekstual (detect_context_spacing), dikalibrasi pada sampel eval:
 # "di maksud" (dimaksud 3.599 dokumen vs 15), "ke empat" (612 vs 6), tetapi
 # "di sesuatu" (18 vs 5) dan "di situ" (11 vs 5) sah.
@@ -164,6 +210,7 @@ ENCODING_COLOR = (0, 0.8, 0.8)  # cyan - karakter text layer rusak
 OCR_REVIEW_COLOR = (0.6, 0.2, 0.8)  # ungu - selisih OCR yang tidak dijelaskan pola salah baca
 OCR_ARTIFACT_COLOR = (0.8, 0.6, 1)  # ungu muda - kemungkinan besar salah baca OCR
 UNTRANSLATED_COLOR = (0.55, 0.85, 0.15)  # hijau limau - kata Indonesia di dokumen berbahasa Inggris
+REAL_WORD_COLOR = (0.35, 0.35, 0.95)  # biru keunguan - kata sah yang tidak cocok dengan konteksnya
 OCR_UNCERTAIN_COLOR = (0.5, 0.5, 0.5)  # abu-abu - OCR confidence rendah
 INFO_COLOR = (0.6, 0.6, 0.6)  # abu-abu - kategori informatif lain
 # Metadata peraturan: 3 grup warna yang sengaja tidak mirip warna kategori kata.
@@ -182,6 +229,7 @@ CATEGORY_COLORS = {
     "OCR_ARTIFACT": OCR_ARTIFACT_COLOR,
     "OCR_UNCERTAIN": OCR_UNCERTAIN_COLOR,
     "UNTRANSLATED": UNTRANSLATED_COLOR,
+    "REAL_WORD": REAL_WORD_COLOR,
     "META_IDENTITAS": META_IDENTITAS_COLOR,
     "META_PENETAPAN": META_PENETAPAN_COLOR,
     "META_PENGUNDANGAN": META_PENGUNDANGAN_COLOR,
@@ -221,6 +269,21 @@ ENGLISH_PASSAGE_MIN_WORDS = 3
 ENGLISH_PAGE_MIN_WORDS = 40
 ENGLISH_PAGE_RATIO = 0.6
 UNTRANSLATED_CATEGORY = "UNTRANSLATED"
+
+# Typo yang kebetulan menjadi kata sah ("kepala" untuk kepada, "pasar" untuk
+# pasal, "uang" untuk yang): n-gram korpus UU/PP/Perpres di sekitar kata
+# confusion set (eval/realword/build_ngrams.py --export). Kata ditandai kalau
+# skor pasangannya dalam konteks (kiri, kata, kanan) >= skor kata yang tertulis
+# + REAL_WORD_THRESHOLD. Nilai dari benchmark eval/realword, setelah aturan
+# kolokasi dokumen di detect_real_word: 3,48 = setelan ketat (recall 73,5%,
+# alarm palsu 0,15 per 1.000 kata), 2,34 = setelan sedang (77,8%, 0,29).
+REAL_WORD_CATEGORY = "REAL_WORD"
+REAL_WORD_MODEL_FILE = "realword_ngrams.npz"
+REAL_WORD_CONFUSION_FILE = "realword_confusion.json"
+REAL_WORD_LAMBDA = 0.3
+REAL_WORD_THRESHOLD = 3.48
+DETECT_REAL_WORD = True
+REAL_WORD_BOUNDARY = "<s>"
 # Awalan yang di bahasa Inggris lazim ditulis dengan tanda hubung ("non-communicable").
 ENGLISH_PREFIXES = {
     "non", "sub", "anti", "post", "pre", "inter", "intra", "socio", "multi", "co", "self", "cross", "semi",
@@ -288,6 +351,11 @@ METADATA_RECT_PADDING = 1.5  # pt, jarak kotak metadata dari teks
 # --- Konfigurasi OCR (fallback untuk halaman tanpa text layer / hasil scan) ---
 OCR_LANG = "ind"
 OCR_DPI = 300
+# Proses Tesseract yang berjalan bersamaan dalam satu dokumen. Tiap proses dibatasi
+# satu thread (OMP_THREAD_LIMIT): hasil teksnya identik dan, pada 8 halaman UU 3/2022,
+# 4 proses menurunkan OCR dari 3,0 menjadi 1,2 detik per halaman.
+OCR_WORKERS = max(1, int(os.environ.get("TYPO_OCR_WORKERS") or 3))
+os.environ.setdefault("OMP_THREAD_LIMIT", "1")
 NATIVE_TEXT_THRESHOLD = 20  # panjang minimal native text (karakter) sebelum jatuh ke OCR
 TESSERACT_CMD = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
 TESSDATA_DIR = Path(__file__).resolve().parent.parent / "tessdata"
@@ -407,6 +475,57 @@ class _NoStemmer:
 NO_STEMMER = _NoStemmer()
 
 
+class SuggestionIndex:
+    """
+    Pencarian kata berjarak edit <= SUGGESTION_MAX_DISTANCE tanpa memindai
+    seluruh kolam saran (75 ribu kata, 11-30 ms per token -> di bawah 1 ms).
+
+    Symmetric delete (SymSpell): dua kata berjarak <= k pasti bertemu di bentuk
+    yang sama setelah masing-masing dihapus <= k huruf. Semua bentuk hapus kata
+    kamus dihitung sekali di depan, lalu saat mencari cukup bentuk hapus token.
+    Dibangun saat pertama dipakai (beberapa detik) atau lewat build().
+    """
+
+    def __init__(self, words):
+        self._words = tuple(words)
+        self._buckets = None
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def _deletes(word: str) -> set:
+        current = {word[:SUGGESTION_PREFIX_LENGTH]}
+        result = set(current)
+        for _ in range(SUGGESTION_MAX_DISTANCE):
+            current = {item[:i] + item[i + 1:] for item in current for i in range(len(item))}
+            result |= current
+        return result
+
+    def build(self) -> "SuggestionIndex":
+        with self._lock:
+            if self._buckets is None:
+                buckets = defaultdict(list)
+                for number, word in enumerate(self._words):
+                    for key in self._deletes(word):
+                        buckets[key].append(number)
+                self._buckets = dict(buckets)
+        return self
+
+    def lookup(self, token: str) -> list:
+        """[(kata, jarak OSA)] untuk semua kata berjarak <= SUGGESTION_MAX_DISTANCE, urut kamus."""
+        if self._buckets is None:
+            self.build()
+        numbers = set()
+        for key in self._deletes(token):
+            numbers.update(self._buckets.get(key, ()))
+        result = []
+        for number in sorted(numbers):
+            word = self._words[number]
+            distance = OSA.distance(token, word, score_cutoff=SUGGESTION_MAX_DISTANCE)
+            if distance <= SUGGESTION_MAX_DISTANCE:
+                result.append((word, distance))
+        return result
+
+
 def _load_word_file(path: Path) -> set:
     """Load one newline-delimited word list, treating missing optional files as empty."""
     if not path.exists():
@@ -487,6 +606,7 @@ def load_dictionary_with_categories(
         "historical": _load_word_file(dictionary_dir / "historical_terms.txt"),
         "technical": _load_word_file(dictionary_dir / "technical_terms.txt"),
         "historical_replacements": _load_replacements(dictionary_dir / "historical_replacements.txt"),
+        "old_variants": _load_replacements(dictionary_dir / "old_spelling_variants.txt"),
         # Hasil --build-corpus-lexicon: valid, tapi sengaja tidak masuk dict_list
         # supaya tidak pernah dipakai sebagai saran koreksi.
         "corpus": _load_word_file(dictionary_dir / "corpus_terms.txt"),
@@ -501,16 +621,64 @@ def load_dictionary_with_categories(
         "untranslated_ok": _load_word_file(dictionary_dir / "untranslated_terms.txt"),
         # Token nama wilayah administratif (build_wilayah.py), untuk PROPER_NAME.
         "wilayah": _load_word_file(dictionary_dir / "wilayah.txt"),
+        # Kata yang tidak pernah ditandai oleh aturan typo lemah walaupun langka di korpus.
+        "trusted": _load_word_file(legal_terms_path) | _load_word_file(dictionary_dir / "kbbi_keep.txt"),
         "common": common_words(corpus_lexicon),
         "common_df": {token: df for token, (df, _) in corpus_lexicon.items()},
         "preposition_pairs": _load_preposition_pairs(dictionary_dir / "corpus_bigrams.csv"),
     }
+    # Kolam saran fuzzy (V2.6): dictionary + bentuk berimbuhan korpus. dict_set
+    # sendiri tidak berubah, jadi validitas kata tetap sama.
+    corpus_words = _corpus_suggestion_words(
+        corpus_lexicon, words, categories["common"], categories["preposition_pairs"]
+    )
+    suggestion_words = words | {token for token in corpus_words if "-" not in token}
+    categories["suggestion_set"] = frozenset(suggestion_words)
+    categories["suggestion_list"] = sorted(suggestion_words)
+    # Bentuk berhubung korpus ("ketentuan-ketentuan") hanya untuk token berhubung:
+    # "warganegara" sempat menjadi HIGH -> "warga-negara".
+    categories["suggestion_list_hyphen"] = sorted(words | corpus_words)
+    # Satu indeks untuk token biasa dan berhubung; token biasa disaring dengan suggestion_set.
+    categories["suggestion_index"] = SuggestionIndex(categories["suggestion_list_hyphen"])
+    categories["common_list"] = sorted(categories["common"])
+    # Model n-gram typo kata sah (None kalau file model tidak ada).
+    categories["realword"] = RealWordModel.load(dictionary_dir)
     # dict_list diurutkan: urutan set berubah antar proses Python (hash acak), dan
     # saran fuzzy yang skornya seri mengikuti urutan itu - hasil CLI dan web
     # untuk PDF yang sama sempat berbeda ("pengembarlgan" -> pengembangan/pengembalian).
     # Daftar saran koreksi dokumen berbahasa Inggris, terurut dengan alasan yang sama.
     categories["english_list"] = sorted(categories["english"])
+    categories["english_index"] = SuggestionIndex(categories["english_list"])
     return words, sorted(words), categories
+
+
+def _is_joined_preposition(token: str, joined_df: int, preposition_pairs: dict) -> bool:
+    """Kata depan serangkai ("didaerah", "diatas"): bentuk terpisah dominan, aturan detect_context_spacing."""
+    pair_df = preposition_pairs.get((token[:2], token[2:]), 0) if token[:2] in ("di", "ke") else 0
+    return pair_df >= SPACING_PREPOSITION_MIN_DOCS and pair_df >= SPACING_PREPOSITION_RATIO * max(joined_df, 1)
+
+
+def _corpus_suggestion_words(lexicon: dict, dict_set: set, common: set, preposition_pairs: dict) -> set:
+    """
+    Token korpus valid yang tidak ada di dictionary tetapi layak dijadikan saran
+    koreksi: bentuk berimbuhan yang sering dipakai ("diperkirakan", "dilakukan").
+    Yang dibuang:
+    - typo yang ter-copy-paste lintas dokumen dan lolos stemmer ("peratuan",
+      "dangan"): berjarak satu huruf dari kata umum yang jauh lebih sering;
+    - kata depan serangkai ("didaerah", "diatas"), yang justru ditandai SPACING.
+    """
+    result = set()
+    for token, (df, valid) in lexicon.items():
+        if not valid or token in dict_set or df < SUGGESTION_MIN_DOCS or not token.replace("-", "").isalpha():
+            continue
+        if _is_joined_preposition(token, df, preposition_pairs):
+            continue
+        if token not in common and any(
+            lexicon[near][0] > df * SUGGESTION_TYPO_DF_RATIO for near in _edits1(token) & common
+        ):
+            continue
+        result.add(token)
+    return result
 
 
 def load_dictionary(kbbi_path: Path, legal_terms_path: Path):
@@ -588,12 +756,20 @@ def is_ocr_text_layer(page: fitz.Page) -> bool:
     return total > 0 and invisible / total >= OCR_LAYER_INVISIBLE_RATIO
 
 
-def extract_words_ocr(page: fitz.Page, zoom: float, lang: str) -> list:
-    """Render halaman -> gambar -> OCR (Tesseract), return bentuk sama dengan extract_words()."""
-    matrix = fitz.Matrix(zoom, zoom)
-    pixmap = page.get_pixmap(matrix=matrix)
-    image = Image.open(io.BytesIO(pixmap.tobytes("png")))
+def render_page_image(page: fitz.Page, zoom: float) -> Image.Image:
+    """
+    Gambar halaman untuk OCR. Dipanggil dari thread utama saja (PyMuPDF tidak
+    aman dipakai dari beberapa thread). Info dpi sama dengan PNG buatan PyMuPDF,
+    yang diteruskan pytesseract ke Tesseract, supaya hasil bacanya tidak berubah.
+    """
+    pixmap = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom))
+    image = Image.frombytes("RGB", (pixmap.width, pixmap.height), pixmap.samples)
+    image.info["dpi"] = (96.012, 96.012)
+    return image
 
+
+def ocr_image(image: Image.Image, zoom: float, lang: str) -> list:
+    """OCR satu gambar halaman (Tesseract), return bentuk sama dengan extract_words()."""
     data = pytesseract.image_to_data(image, lang=lang, output_type=pytesseract.Output.DICT)
 
     result = []
@@ -990,12 +1166,16 @@ def _dutch_forms(normalized: str) -> list:
 
 
 def _historical_suggestion(
-    normalized: str, dict_set: set, stemmer, categories: dict, historical_era: bool = False
+    normalized: str, dict_set: set, stemmer, categories: dict, historical_era: bool = False,
+    historical_document: bool = True,
 ) -> str:
     """
     Find a dictionary-valid modern spelling for a historical token. Aturan
     tunggal "j" -> "y" hanya berlaku umum pada dokumen pra-EYD (historical_era);
     di dokumen modern hanya untuk kata yang terdaftar di historical_terms.txt.
+    Di dokumen pra-1972 yang sudah diketik ulang dengan EYD (historical_document
+    False), huruf ganda pada kata umum yang bentuknya tidak pernah ada di korpus
+    ("negarra", "tidakk") adalah salah ketik, bukan ejaan serapan Belanda.
     """
     explicit = categories["historical_replacements"].get(normalized)
     if explicit:
@@ -1013,7 +1193,16 @@ def _historical_suggestion(
         if _is_dictionary_valid(modern, dict_set, stemmer):
             return modern
     if historical_era:
-        return next((modern for modern in _dutch_forms(normalized) if modern in dict_set), "")
+        modern = next((modern for modern in _dutch_forms(normalized) if modern in dict_set), "")
+        if (
+            modern
+            and not historical_document
+            and modern in categories["common"]
+            and normalized not in categories["common_df"]
+            and len(modern) == len(normalized) - 1
+        ):
+            return ""
+        return modern
     return ""
 
 
@@ -1211,6 +1400,206 @@ def _common_word_suggestion(normalized: str, categories: dict) -> str:
     return max(nearby, key=lambda word: (categories["common_df"].get(word, 0), word)) if nearby else ""
 
 
+def _corpus_typo_target(normalized: str, categories: dict, min_length: int = 1) -> str:
+    """
+    Kata umum berjarak satu huruf (minimal `min_length` huruf) yang paling
+    sering, kecuali token ini sendiri cukup lazim di korpus (rasio frekuensi
+    dokumen < CORPUS_TYPO_DF_RATIO). Kata depan serangkai ("kedalam") tidak
+    dijadikan saran: "sedalam" bukan typo dari "kedalam".
+    """
+    common_df = categories["common_df"]
+    nearby = {
+        word for word in _edits1(normalized) & categories["common"]
+        if len(word) >= min_length
+        and not _is_joined_preposition(word, common_df.get(word, 0), categories["preposition_pairs"])
+    }
+    if not nearby:
+        return ""
+    target = max(nearby, key=lambda word: (common_df.get(word, 0), word))
+    token_df = common_df.get(normalized, 0)
+    if token_df and token_df * CORPUS_TYPO_DF_RATIO >= common_df.get(target, 0):
+        return ""
+    return target
+
+
+def _suggestion_matches(
+    normalized: str, words: list, index: Optional[SuggestionIndex], allowed: Optional[frozenset], categories: dict
+) -> tuple:
+    """
+    (skor fuzzy tertinggi, [(saran, skor), ...]) untuk token tak dikenal.
+
+    Skor tertinggi menentukan ambang REVIEW/HIGH; urutan saran ditentukan
+    terpisah: jarak edit, dipakai di dokumen ini, frekuensi dokumen di korpus,
+    lalu skor. Kata yang tidak dipakai di dokumen dan CORPUS_TYPO_DF_RATIO kali
+    lebih jarang daripada kandidat terlazim dihitung satu langkah lebih jauh,
+    sehingga "myasarakat" menjadi "masyarakat" (jarak 2), bukan varian KBBI
+    "masarakat" (jarak 1). Saran di bawah REVIEW_THRESHOLD tidak
+    dikembalikan. Tanpa indeks, semua kata dipindai seperti sebelum V2.8.
+    """
+    scored = []
+    if index is not None:
+        scored = [
+            (word, distance, fuzz.ratio(normalized, word))
+            for word, distance in index.lookup(normalized)
+            if allowed is None or word in allowed
+        ]
+    best = max((score for _, _, score in scored), default=0.0)
+    if best < REVIEW_THRESHOLD and (index is None or len(normalized) >= SUGGESTION_FULL_SCAN_LENGTH):
+        found = process.extract(normalized, words, scorer=fuzz.ratio, limit=SUGGESTION_ALTERNATIVES)
+        best = max(best, found[0][1] if found else 0.0)
+        return best, [(word, score) for word, score, _ in found if score >= REVIEW_THRESHOLD]
+    vocabulary = categories.get("document_vocabulary") or ()
+    common_df = categories.get("common_df") or {}
+
+    ranked = [item for item in scored if item[2] >= REVIEW_THRESHOLD]
+    top_df = max((common_df.get(word, 0) for word, _, _ in ranked), default=0)
+
+    def rank(item: tuple) -> tuple:
+        word, distance, score = item
+        in_document, df = word in vocabulary, common_df.get(word, 0)
+        rare = not in_document and df * CORPUS_TYPO_DF_RATIO < top_df
+        return distance + rare, not in_document, -df, -score, word
+
+    ranked.sort(key=rank)
+    return best, [(word, score) for word, _, score in ranked[:SUGGESTION_ALTERNATIVES]]
+
+
+def _near_miss_suggestion(normalized: str, categories: dict) -> str:
+    """
+    Saran untuk token yang skor fuzzy-nya di bawah REVIEW_THRESHOLD: kata di kolam
+    saran berjarak satu huruf (hapus, sisip, ganti, tukar; "dengsn" -> dengan,
+    "dilakukn" -> dilakukan), yang paling sering di korpus. Kata >= 9 huruf
+    boleh berjarak dua huruf dari kata umum ("silaksankan" -> dilaksanakan).
+    """
+    pool = categories.get("suggestion_set")
+    if not pool or len(normalized) < MIN_WORD_LENGTH or not normalized.isalpha():
+        return ""
+    nearby = _edits1(normalized) & pool
+    if nearby:
+        return max(nearby, key=lambda word: (categories["common_df"].get(word, 0), word))
+    if len(normalized) >= NEAR_MISS_LONG_LENGTH and categories.get("common_list"):
+        match = process.extractOne(
+            normalized, categories["common_list"], scorer=Levenshtein.distance, score_cutoff=NEAR_MISS_LONG_DISTANCE
+        )
+        if match:
+            return match[0]
+    return ""
+
+
+def _short_word_suggestion(normalized: str, raw_word: str, dict_set: set, categories: dict) -> str:
+    """
+    Kata umum untuk token 3-4 huruf yang tidak dikenal ("yng" -> yang, "untk" ->
+    untuk), atau "". Token yang ada di dictionary, wordlist Inggris, atau
+    gazetteer, singkatan kapital ("BPK"), angka Romawi, dan token yang lazim di
+    korpus (singkatan "tsb", "dll") tidak diperiksa.
+    """
+    if not (SHORT_WORD_MIN_LENGTH <= len(normalized) < MIN_WORD_LENGTH) or not normalized.isalpha():
+        return ""
+    if not categories["common_df"] or _ROMAN_NUMERAL_PATTERN.fullmatch(normalized):
+        return ""
+    if normalized in dict_set or normalized in categories["english"] or normalized in categories["wilayah"]:
+        return ""
+    if _STRIP_PATTERN.sub("", raw_word).isupper():
+        return ""
+    return _corpus_typo_target(normalized, categories, SHORT_WORD_MIN_LENGTH)
+
+
+def _has_attested_suffix(normalized: str, dict_set: set, categories: dict) -> bool:
+    """
+    Entri kamus yang dipakai di korpus + akhiran produktif: "laporkan",
+    "hubungkan". Dasarnya minimal MIN_WORD_LENGTH huruf: "demikan" (demikian)
+    dan "dalah" (adalah) kebetulan terbaca demi+kan dan da+lah.
+    """
+    return any(
+        normalized.endswith(suffix)
+        and len(normalized) - len(suffix) >= MIN_WORD_LENGTH
+        and normalized[: -len(suffix)] in dict_set
+        and categories["common_df"].get(normalized[: -len(suffix)], 0) >= CORPUS_MIN_DOCS
+        for suffix in ("nya", "kan", "lah", "kah")
+    )
+
+
+def _unattested_derivation(normalized: str, dict_set: set, categories: dict) -> str:
+    """
+    Kata umum untuk token yang hanya valid lewat stemming atau entri KBBI langka,
+    jarang atau tidak pernah muncul di korpus, tetapi berjarak satu huruf dari
+    kata umum: "memberikn" (stem "ikn"), "pertauran", "seperi", "dangan" (16
+    dokumen vs dengan 4.799). Stemmer menerima kata kalau stem apa pun ada di
+    KBBI, termasuk entri 2-3 huruf. "dipasarkan" (38 dokumen vs didasarkan 831)
+    tetap sah.
+
+    Entri KBBI langka (V2.8): dari 74.536 entri hanya 10.632 yang pernah muncul
+    di korpus, sehingga typo yang kebetulan sama dengan entri langka ("berlau"
+    berlaku, "entang" tentang) dulu dianggap sah. Kata langka yang memang sah
+    didaftarkan di kbbi_keep.txt; legal_terms.txt selalu dipercaya.
+    """
+    if not categories["common_df"]:
+        return ""
+    if normalized in dict_set and (
+        not categories["check_rare_kbbi"]
+        or categories["common_df"].get(normalized, 0) >= CORPUS_MIN_DOCS
+    ):
+        return ""
+    if len(normalized) < MIN_WORD_LENGTH or not normalized.isalpha():
+        return ""
+    if _has_attested_suffix(normalized, dict_set, categories):
+        return ""
+    return _corpus_typo_target(normalized, categories)
+
+
+def _weak_typo_result(
+    raw_word: str,
+    normalized: str,
+    suggestion: str,
+    detail: str,
+    words: Optional[list],
+    word_index: int,
+    categories: dict,
+    dict_set: set,
+    stemmer,
+    historical_document: bool,
+    ocr_page: bool,
+) -> Optional[dict]:
+    """
+    TYPO REVIEW dari aturan V2.6 (jarak edit, kata pendek, kata berimbuhan tak
+    dikenal), atau None. Buktinya lebih lemah daripada skor fuzzy >= 88, jadi
+    syaratnya lebih ketat: saran dipakai di dokumen ini atau kata umum korpus,
+    dan semua sinyal non-typo (ejaan lama, OCR, potongan bertanda hubung, token
+    berulang, miring, frasa asing, nama diri/wilayah, singkatan korpus)
+    mengembalikan perilaku lama (tidak ditandai).
+    """
+    if historical_document or ocr_page or _is_hyphen_fragment(raw_word):
+        return None
+    if categories["document_token_counts"].get(normalized, 0) > COMMON_TYPO_MAX_REPEATS:
+        return None
+    vocabulary = categories["document_vocabulary"]
+    if suggestion not in categories["common"] and (vocabulary is None or suggestion not in vocabulary):
+        return None
+    item = words[word_index] if words is not None else {}
+    if item.get("italic") or normalized in categories["english"]:  # "go public"
+        return None
+    if words is not None and _has_foreign_context(words, word_index, categories, dict_set, stemmer):
+        return None
+    if _proper_name_reason(raw_word, normalized, words, word_index, categories):
+        return None
+    # Satu bukti nama sudah cukup (penanda geografis atau gazetteer), berbeda
+    # dengan jalur skor >= 88: "Kabupaten Hajati" (dekat hayati).
+    geo_reason, in_gazetteer = _name_evidence(raw_word, normalized, words, word_index, categories)
+    if geo_reason or in_gazetteer:
+        return None
+    if _is_joined_preposition(suggestion, categories["common_df"].get(suggestion, 0), categories["preposition_pairs"]):
+        return None
+    if _is_acronym(raw_word) and normalized in categories["common_df"]:
+        return None
+    return {
+        "suggestion": suggestion,
+        "similarity": fuzz.ratio(normalized, suggestion),
+        "status": "REVIEW",
+        "category": "TYPO",
+        "detail": detail,
+    }
+
+
 def _context_text(words: list, index: int, window: int = CONTEXT_WINDOW) -> str:
     start = max(0, index - window)
     end = min(len(words), index + window + 1)
@@ -1308,19 +1697,29 @@ def classify_word(
     word_index: int = 0,
     historical_era: bool = False,
     ocr_page: bool = False,
+    historical_document: Optional[bool] = None,
 ):
     """
     Cek satu kata terhadap dictionary. Return dict info kandidat typo jika
     HIGH/REVIEW, atau None jika valid/noise/ignore.
+
+    historical_era (tahun < 1972 atau isinya berejaan lama) mengizinkan saran
+    ejaan lama. historical_document (isinya memang berejaan lama) mematikan
+    aturan typo yang buktinya lemah; None = sama dengan historical_era.
     """
+    if historical_document is None:
+        historical_document = historical_era
     categories = {
         "foreign": set(),
         "historical": set(),
         "technical": set(),
         "historical_replacements": {},
+        "old_variants": {},
         "corpus": set(),
         "english": set(),
         "wilayah": set(),
+        "trusted": set(),
+        "check_rare_kbbi": True,  # diisi analyze_pdf menurut jenis peraturan
         "common": set(),
         "common_df": {},
         "preposition_pairs": {},
@@ -1342,14 +1741,45 @@ def classify_word(
             "category": "HISTORICAL_SPELLING",
         }
 
+    if normalized in categories["old_variants"]:
+        return {
+            "suggestion": categories["old_variants"][normalized],
+            "similarity": 100.0,
+            "status": "INFO",
+            "category": "HISTORICAL_SPELLING",
+            "detail": "ejaan lama tidak baku, bukan salah ketik (hanya CSV)",
+            "highlight": False,
+        }
+
+    # Aturan V2.6 yang menangkap typo di balik gerbang "valid lewat stem" dan
+    # "kata pendek" (eval/nonword); selain itu perilakunya sama seperti V2.
+    weak = None
     if _is_dictionary_valid(normalized, dict_set, stemmer):
+        suggestion = _unattested_derivation(normalized, dict_set, categories)
+        if not suggestion:
+            return None
+        reason = "ada di KBBI, tetapi" if normalized in dict_set else "lolos stemmer, tetapi bentuk ini"
+        weak = (suggestion, f"{reason} jarang/tidak ada di korpus dan berjarak satu huruf dari kata umum")
+    elif normalized in categories["corpus"] or normalized in categories["trusted"]:
         return None
-
-    if normalized in categories["corpus"]:
-        return None
-
-    if _is_noise(normalized):
-        return None
+    elif _is_noise(normalized):
+        suggestion = _short_word_suggestion(normalized, raw_word, dict_set, categories)
+        if not suggestion:
+            return None
+        weak = (suggestion, "kata pendek tak dikenal yang berjarak satu huruf dari kata umum")
+    if weak:
+        if (
+            normalized in categories["trusted"]
+            or normalized in categories["historical"]
+            or normalized in categories["foreign"]
+            or normalized in categories["technical"]
+            or _historical_suggestion(normalized, dict_set, stemmer, categories, historical_era, historical_document)
+        ):
+            return None
+        return _weak_typo_result(
+            raw_word, normalized, weak[0], weak[1], words, word_index, categories, dict_set, stemmer,
+            historical_document, ocr_page,
+        )
 
     if normalized in categories["foreign"]:
         return {
@@ -1365,7 +1795,9 @@ def classify_word(
             "status": "INFO",
             "category": "TECHNICAL_TERM",
         }
-    historical_suggestion = _historical_suggestion(normalized, dict_set, stemmer, categories, historical_era)
+    historical_suggestion = _historical_suggestion(
+        normalized, dict_set, stemmer, categories, historical_era, historical_document
+    )
     if historical_suggestion:
         return {
             "suggestion": historical_suggestion,
@@ -1421,14 +1853,23 @@ def classify_word(
             "detail": "huruf beraksen/diakritik",
         }
 
-    matches = process.extract(normalized, dict_list, scorer=fuzz.ratio, limit=SUGGESTION_ALTERNATIVES)
+    hyphenated = "-" in normalized
+    suggestion_list = categories.get("suggestion_list_hyphen" if hyphenated else "suggestion_list") or dict_list
+    best_score, matches = _suggestion_matches(
+        normalized, suggestion_list, categories.get("suggestion_index"),
+        None if hyphenated else categories.get("suggestion_set"), categories,
+    )
     if not matches:
-        return None
-
-    suggestion, similarity, _ = matches[0]
-    if similarity < REVIEW_THRESHOLD:
-        return None  # IGNORE
-    alternatives = [match[0] for match in matches[1:] if match[1] >= REVIEW_THRESHOLD]
+        near = _near_miss_suggestion(normalized, categories)
+        if not near:
+            return None  # IGNORE
+        distance = "satu huruf" if near in _edits1(normalized) else "dua huruf"
+        return _weak_typo_result(
+            raw_word, normalized, near, f"skor fuzzy di bawah ambang, tetapi berjarak {distance} dari '{near}'",
+            words, word_index, categories, dict_set, stemmer, historical_document, ocr_page,
+        )
+    suggestion, similarity = matches[0]
+    alternatives = [word for word, _ in matches[1:]]
 
     # Istilah asing yang kebetulan mirip kata Indonesia ("[Indonesian Crude Price"
     # -> "indonesia" 94.7, "Crude" -> "cude"): ditulis miring (PUEBI) atau berada
@@ -1448,7 +1889,7 @@ def classify_word(
             f"{foreign_reason}; mirip kata '{suggestion}'", words, word_index, categories, dict_set, stemmer
         )
 
-    if similarity >= HIGH_THRESHOLD:
+    if best_score >= HIGH_THRESHOLD:
         return {
             "suggestion": suggestion,
             "similarity": similarity,
@@ -1458,7 +1899,11 @@ def classify_word(
         }
 
     # --- REVIEW: saring sinyal non-typo (dikalibrasi pada 184 kandidat REVIEW dari 35 PDF UU) ---
-    if _is_acronym(raw_word):
+    # Singkatan kapital diabaikan, kecuali token yang tidak dikenal korpus dan
+    # berjarak satu huruf dari kata umum: typo judul "TENTNG", "PASSAL".
+    if _is_acronym(raw_word) and (
+        normalized in categories["common_df"] or not _common_word_suggestion(normalized, categories)
+    ):
         return None
     name_reason = _proper_name_reason(raw_word, normalized, words, word_index, categories)
     if name_reason:
@@ -1492,7 +1937,7 @@ def classify_word(
         # kapital ("Tayan", "Long Bawan"). Kata penanda geografis saja tidak
         # cukup: typo di dalam nama juga didahuluinya ("Kotamadya Daserah").
         repeated = categories["document_token_counts"].get(normalized, 0) > COMMON_TYPO_MAX_REPEATS
-        promote = not (historical_era or ocr_page or repeated or _is_hyphen_fragment(raw_word))
+        promote = not (historical_document or ocr_page or repeated or _is_hyphen_fragment(raw_word))
         common_suggestion = _common_word_suggestion(normalized, categories) if promote else ""
         in_gazetteer = _name_evidence(raw_word, normalized, words, word_index, categories)[1]
         if common_suggestion and not in_gazetteer:
@@ -1618,16 +2063,18 @@ def classify_word_en(
             return {"suggestion": joined, "similarity": fuzz.ratio(normalized, joined), "status": "REVIEW",
                     "category": "SPACING", "detail": "spasi hilang"}
 
-    matches = process.extract(normalized, categories["english_list"], scorer=fuzz.ratio, limit=SUGGESTION_ALTERNATIVES)
-    if not matches or matches[0][1] < REVIEW_THRESHOLD:
+    best_score, matches = _suggestion_matches(
+        normalized, categories["english_list"], categories.get("english_index"), None, categories
+    )
+    if not matches:
         # Kata kapital yang tidak mirip kata apa pun: nama diri ("Bacharuddin").
         if capitalized:
-            return {"suggestion": "", "similarity": matches[0][1] if matches else 0.0, "status": "INFO",
+            return {"suggestion": "", "similarity": best_score, "status": "INFO",
                     "category": PROPER_NAME_CATEGORY, "detail": "nama diri (tidak ada di kamus Inggris)"}
         return None
-    suggestion, similarity, _ = matches[0]
-    alternatives = [match[0] for match in matches[1:] if match[1] >= REVIEW_THRESHOLD]
-    if similarity >= HIGH_THRESHOLD:
+    suggestion, similarity = matches[0]
+    alternatives = [word for word, _ in matches[1:]]
+    if best_score >= HIGH_THRESHOLD:
         return {"suggestion": suggestion, "similarity": similarity, "status": "HIGH", "category": "TYPO",
                 "alternatives": "|".join(alternatives)}
     if _is_acronym(raw_word):
@@ -1690,6 +2137,7 @@ def process_page(
     source: str = "native",
     historical_era: bool = False,
     language: str = "id",
+    historical_document: Optional[bool] = None,
 ) -> list:
     """
     Proses satu halaman dari daftar kata yang sudah diekstrak (native atau OCR),
@@ -1736,6 +2184,7 @@ def process_page(
             words=words,
             word_index=index,
             historical_era=historical_era,
+            historical_document=historical_document,
             ocr_page=source in OCR_SOURCES,
         )
         if result is None:
@@ -1883,6 +2332,162 @@ def _pair_candidate(
         detail=detail,
         bboxes=(first["bbox"], second["bbox"]),
     )
+
+
+# =============================================================================
+# Typo berupa kata sah (n-gram korpus)
+# =============================================================================
+def realword_key(tokens: tuple) -> int:
+    """Hash 64-bit stabil untuk n-gram (dipakai juga oleh eval/realword/build_ngrams.py --export)."""
+    return int.from_bytes(hashlib.blake2b("\x1f".join(tokens).encode("utf-8"), digest_size=8).digest(), "little")
+
+
+class RealWordModel:
+    """
+    Hitungan n-gram korpus di sekitar kata confusion set: unigram kata, bigram
+    (kiri, kata) dan (kata, kanan), trigram (kiri, kata, kanan). Kunci n-gram
+    disimpan sebagai hash 64-bit terurut + hitungan (numpy), sehingga file
+    ringkas dan cepat dimuat di Vercel.
+    """
+
+    def __init__(self, partners: dict, unigram: dict, bigram_keys, bigram_counts, trigram_keys, trigram_counts):
+        self.partners = partners
+        self.unigram = unigram
+        self._bigram = (bigram_keys, bigram_counts)
+        self._trigram = (trigram_keys, trigram_counts)
+
+    def __len__(self) -> int:
+        """Jumlah kata confusion set (dipakai log --verbose, seperti kategori dictionary lain)."""
+        return len(self.partners)
+
+    @classmethod
+    def load(cls, dictionary_dir: Path) -> Optional["RealWordModel"]:
+        model_path = dictionary_dir / REAL_WORD_MODEL_FILE
+        confusion_path = dictionary_dir / REAL_WORD_CONFUSION_FILE
+        if not model_path.exists() or not confusion_path.exists():
+            return None
+        confusion = json.loads(confusion_path.read_text(encoding="utf-8"))
+        with np.load(model_path) as arrays:
+            return cls(
+                confusion["partners"], confusion["unigram"],
+                arrays["bigram_keys"], arrays["bigram_counts"], arrays["trigram_keys"], arrays["trigram_counts"],
+            )
+
+    @staticmethod
+    def _lookup(table: tuple, keys: list) -> np.ndarray:
+        sorted_keys, counts = table
+        if not keys or not len(sorted_keys):
+            return np.zeros(len(keys), dtype=np.int64)
+        query = np.fromiter(keys, dtype=np.uint64, count=len(keys))
+        position = np.minimum(np.searchsorted(sorted_keys, query), len(sorted_keys) - 1)
+        found = sorted_keys[position] == query
+        return np.where(found, counts[position], 0).astype(np.int64)
+
+    def margins(self, tokens: list, positions: list) -> list:
+        """
+        [(posisi, alternatif terbaik, skor alternatif - skor kata tertulis)] untuk
+        setiap posisi i (tokens[i] ada di confusion set, tokens[i-1] dan
+        tokens[i+1] tetangganya). Skor = log(trigram + REAL_WORD_LAMBDA x
+        perkiraan dari dua bigram + 0,001), sama dengan eval/realword/run.py.
+        """
+        rows, bigram_keys, trigram_keys = [], [], []
+        for i in positions:
+            left, shown, right = tokens[i - 1], tokens[i], tokens[i + 1]
+            for word in [shown] + self.partners[shown]:
+                rows.append((i, word))
+                bigram_keys += [realword_key((left, word)), realword_key((word, right))]
+                trigram_keys.append(realword_key((left, word, right)))
+        bigrams = self._lookup(self._bigram, bigram_keys)
+        trigrams = self._lookup(self._trigram, trigram_keys)
+        scores = {}
+        for n, (i, word) in enumerate(rows):
+            back = (bigrams[2 * n] + 0.5) * (bigrams[2 * n + 1] + 0.5) / (self.unigram.get(word, 0) + 1)
+            scores[(i, word)] = math.log(trigrams[n] + REAL_WORD_LAMBDA * back + 1e-3)
+        result = []
+        for i in positions:
+            shown = tokens[i]
+            best = max(self.partners[shown], key=lambda word: scores[(i, word)])
+            result.append((i, best, scores[(i, best)] - scores[(i, shown)]))
+        return result
+
+
+def realword_tokens(words: list) -> list:
+    """
+    Token huruf kecil satu halaman, dengan pembatas di awal dan akhir; token
+    non-alfabet (angka, tanda baca, kata bertanda hubung) menjadi pembatas.
+    tokens[i] adalah words[i - 1].
+    """
+    tokens = [REAL_WORD_BOUNDARY]
+    for item in words:
+        token = normalize_word(item["text"])
+        tokens.append(token if token.isalpha() else REAL_WORD_BOUNDARY)
+    tokens.append(REAL_WORD_BOUNDARY)
+    return tokens
+
+
+def detect_real_word(
+    words: list, page_number: int, filename: str, categories: dict, threshold: Optional[float] = None
+) -> list:
+    """
+    Kata sah yang kemungkinan salah ketik dari pasangannya di confusion set:
+    "[kepala] sebagai hasil penyesuaian" -> kepada, "lebih lanjut [mengenal]
+    pengawasan" -> mengenai. Khusus halaman native berbahasa Indonesia.
+    Dilewati:
+    - kata miring, potongan bertanda hubung, nama penandatangan, singkatan kapital;
+    - kata berhuruf awal kapital yang bersebelahan dengan kata kapital lain (nama
+      tempat "Kabupaten Kapuas Hulu", judul berhuruf kapital);
+    - kata yang bigram kiri atau kanannya muncul lagi di dokumen yang sama
+      (`document_bigrams`). Pada benchmark, aturan ini memangkas alarm palsu dari
+      0,69 menjadi 0,29 per 1.000 kata dengan recall 79,7% -> 77,8%.
+    """
+    model = categories.get("realword")
+    if model is None:
+        return []
+    threshold = REAL_WORD_THRESHOLD if threshold is None else threshold
+    tokens = realword_tokens(words)
+    document_bigrams = categories.get("document_bigrams") or Counter()
+    positions = []
+    for i, item in enumerate(words, start=1):
+        if tokens[i] not in model.partners or item.get("italic") or item.get("hyphenation"):
+            continue
+        if tokens[i] in categories.get("document_names", ()):
+            continue
+        core = _STRIP_PATTERN.sub("", item["text"])
+        if len(core) > 1 and core.isupper():  # singkatan "APBD", "DPRD", "TNI"
+            continue
+        # Kolokasi yang dipakai lebih dari sekali di dokumen ini disengaja ("kawasan
+        # andalan", "tadah hujan", "layanan pengaduan"): typo jarang berulang identik.
+        if document_bigrams[(tokens[i - 1], tokens[i])] > 1 or document_bigrams[(tokens[i], tokens[i + 1])] > 1:
+            continue
+        if _is_capitalized(item["text"]) and any(
+            0 <= j < len(words) and _is_capitalized(words[j]["text"]) for j in (i - 2, i)
+        ):
+            continue
+        positions.append(i)
+    candidates = []
+    for i, best, margin in model.margins(tokens, positions):
+        if margin < threshold:
+            continue
+        item = words[i - 1]
+        candidates.append(
+            TypoCandidate(
+                file=filename,
+                page=page_number,
+                original_word=item.get("raw_text", item["text"]),
+                suggestion=best,
+                similarity=fuzz.ratio(tokens[i], best),
+                bbox=item["bbox"],
+                block=item["block"],
+                line=item["line"],
+                word=item["word"],
+                status="REVIEW",
+                category=REAL_WORD_CATEGORY,
+                context=_context_text(words, i - 1),
+                detail=f"kata sah, tetapi '{best}' jauh lebih lazim dalam konteks ini (selisih skor n-gram {margin:.1f})",
+                bboxes=tuple(item.get("parts", ())),
+            )
+        )
+    return candidates
 
 
 def detect_context_spacing(
@@ -2060,7 +2665,9 @@ def _metadata_note_lines(candidate: TypoCandidate) -> tuple:
     """(judul, isi) label metadata: grup/kategori + nama field, lalu nilainya."""
     group = candidate.category[len("META_"):] if candidate.category.startswith("META_") else candidate.category
     header = f"{group}: {candidate.field_label}"
-    if candidate.category == METADATA_MISSING:
+    if candidate.category == METADATA_MISSING and candidate.detail == IMAGE_ONLY_DETAIL:
+        body = IMAGE_ONLY_LABEL  # keterangan lengkap (cara OCR) ada di popup
+    elif candidate.category == METADATA_MISSING:
         body = candidate.detail
     elif candidate.category == METADATA_MISMATCH and candidate.suggestion:
         body = f"{candidate.original_word} -> {candidate.suggestion}"
@@ -2090,7 +2697,7 @@ def _popup_text(candidate: TypoCandidate) -> str:
         lines = [header, body]
         if candidate.suggestion and candidate.category != METADATA_MISMATCH:
             lines.append(f"nilai baku: {candidate.suggestion}")
-        if candidate.detail and candidate.category != METADATA_MISSING:
+        if candidate.detail and (candidate.category != METADATA_MISSING or candidate.detail != body):
             lines.append(candidate.detail)
         return "\n".join(lines)
     lines = [header, body, f"similarity: {candidate.similarity:.1f}"]
@@ -2952,13 +3559,55 @@ class _MetadataCollector:
         return fields + self.issues
 
 
-def detect_metadata(pages: list) -> list:
+# Semua halaman berupa gambar tanpa teks (scan murni, mis. UU 6/1997 di korpus) dan
+# OCR tidak tersedia: tidak ada metadata yang bisa dibaca. Viewer seperti Adobe
+# Acrobat bisa menjalankan OCR sendiri di memori, sehingga teksnya tampak bisa
+# diblok walaupun file tidak memuat lapisan teks.
+IMAGE_ONLY_DETAIL = (
+    "seluruh halaman berupa gambar tanpa teks (hasil scan); metadata tidak bisa dibaca tanpa OCR. "
+    "Jalankan OCR (mis. Adobe Acrobat: Scan & OCR > Recognize Text, lalu simpan) dan periksa ulang"
+)
+IMAGE_ONLY_LABEL = "hasil scan tanpa teks; perlu OCR"  # label margin (<= MARGIN_NOTE_MAX_CHARS)
+
+
+def _image_page_missing_detail(found, pages: list, page_total: Optional[int] = None) -> dict:
+    """
+    Keterangan untuk field yang tidak ditemukan karena halamannya berupa gambar
+    tanpa teks yang belum di-OCR: field -> (status, keterangan). Halaman gambar =
+    nomor halaman 1..page_total yang teksnya < NATIVE_TEXT_THRESHOLD (halaman tanpa
+    kata sama sekali tidak ada di `pages`). page_total None = halaman terakhir di
+    `pages`. Status tidak berubah: REVIEW untuk field wajib, INFO untuk opsional.
+    """
+    last_page = page_total or max((page_number for page_number, _, _ in pages), default=0)
+    with_text = {
+        page_number
+        for page_number, words, _ in pages
+        if sum(len(item["text"]) for item in words) >= NATIVE_TEXT_THRESHOLD
+    }
+    image_pages = sorted(set(range(1, last_page + 1)) - with_text)
+    if not image_pages:
+        return {}
+    if not with_text:
+        detail = IMAGE_ONLY_DETAIL
+    else:
+        listed = ", ".join(str(number) for number in image_pages[:5])
+        more = f" dan {len(image_pages) - 5} lainnya" if len(image_pages) > 5 else ""
+        detail = f"tidak ditemukan; mungkin ada di halaman gambar tanpa teks yang belum di-OCR (hal. {listed}{more})"
+    return {
+        key: ("REVIEW" if required else "INFO", detail)
+        for key, _, _, required in METADATA_FIELDS
+        if key not in found
+    }
+
+
+def detect_metadata(pages: list, page_total: Optional[int] = None) -> list:
     """
     Ekstrak metadata peraturan dari `pages` ((page_number, words, source),
     setelah apply_encoding_fixes dan sebelum rejoin_split_words) lalu periksa
     konsistensinya. Return list MetadataField: satu per field di
     METADATA_FIELDS (yang tidak ditemukan berkategori METADATA_MISSING), diikuti
-    temuan METADATA_MISMATCH.
+    temuan METADATA_MISMATCH. `page_total` (jumlah halaman dokumen) dipakai untuk
+    menjelaskan field yang hilang karena halaman gambar tanpa teks.
     """
     doc = _DocumentText(pages)
     text = doc.text
@@ -3145,6 +3794,9 @@ def detect_metadata(pages: list) -> list:
                     "header halaman berbeda dengan nomor/tahun Lembaran Negara",
                 )
 
+    # Alasan yang lebih spesifik (tanggal kosong, dokumen Penjelasan saja) tetap menang.
+    for key, value in _image_page_missing_detail(found, pages, page_total).items():
+        missing_detail.setdefault(key, value)
     return collector.fields(missing_detail)
 
 
@@ -3248,7 +3900,7 @@ def _find_title_block_en(doc: _DocumentText) -> Optional[dict]:
     return _finish_title_block(doc, block, doc.row_index(match.start()), tentang_row, tentang_offset, _EN_TITLE_END_PATTERN)
 
 
-def detect_metadata_en(pages: list, filename: str = "") -> list:
+def detect_metadata_en(pages: list, filename: str = "", page_total: Optional[int] = None) -> list:
     """
     detect_metadata untuk dokumen dominan berbahasa Inggris. Field dan kategorinya
     sama, sehingga penandaan PDF dan laporan tidak perlu dibedakan. Tahun nama file
@@ -3371,21 +4023,7 @@ def detect_metadata_en(pages: list, filename: str = "") -> list:
 
     # Blok tanda tangan terjemahan sering berupa stempel gambar tanpa teks (kadang hanya
     # nomor halaman); tanpa OCR halamannya terlewat, jadi alasannya disebutkan.
-    last_page = max((page_number for page_number, _, _ in pages), default=0)
-    with_text = {
-        page_number
-        for page_number, words, _ in pages
-        if sum(len(item["text"]) for item in words) >= NATIVE_TEXT_THRESHOLD
-    }
-    image_pages = sorted(set(range(1, last_page + 1)) - with_text)
-    missing_detail = {}
-    if image_pages:
-        listed = ", ".join(str(number) for number in image_pages[:5])
-        detail = f"tidak ditemukan; mungkin ada di halaman gambar tanpa teks yang belum di-OCR (hal. {listed})"
-        for key, _, _, required in METADATA_FIELDS:
-            if key not in found:
-                missing_detail[key] = ("REVIEW" if required else "INFO", detail)
-    return collector.fields(missing_detail)
+    return collector.fields(_image_page_missing_detail(found, pages, page_total))
 
 
 def metadata_candidates(fields: list, filename: str, first_page: int = 1) -> list:
@@ -3398,6 +4036,17 @@ def metadata_candidates(fields: list, filename: str, first_page: int = 1) -> lis
     judul = next((f for f in fields if f.field == "judul" and f.bboxes), None)
     anchor_page, anchor = (judul.page, judul.bboxes[0]) if judul else (first_page, (0, 0, 0, 0))
     candidates = []
+    # Dokumen scan tanpa teks: satu label penjelasan, bukan satu label per field
+    # (UU 6/1997 sempat menampilkan 10 label "tidak ditemukan").
+    missing = [f for f in fields if f.category == METADATA_MISSING and f.status == "REVIEW"]
+    if missing and all(f.detail == IMAGE_ONLY_DETAIL for f in missing):
+        return [
+            TypoCandidate(
+                file=filename, page=first_page, original_word=f"{len(missing)} field wajib", suggestion="",
+                similarity=100.0, bbox=(0, 0, 0, 0), block=0, line=0, word=0, status="REVIEW",
+                source="metadata", category=METADATA_MISSING, detail=IMAGE_ONLY_DETAIL, field_label="Metadata",
+            )
+        ]
     for field in fields:
         if field.category == METADATA_MISSING:
             if field.status != "REVIEW":
@@ -3493,7 +4142,7 @@ def _unknown_word_ratio(words: list, dict_set: set, stemmer, categories: dict) -
 
 
 def _better_ocr_text(
-    page: fitz.Page, layer_words: list, dict_set: set, stemmer, categories: dict, verbose: bool, filename: str
+    layer_words: list, ocr_words: list, dict_set: set, stemmer, categories: dict, verbose: bool, label: str
 ) -> tuple:
     """
     Halaman scan dengan text layer OCR tak terlihat (ocr_layer): OCR ulang
@@ -3502,16 +4151,10 @@ def _better_ocr_text(
     kata rusak ("fresioen", "kmbaran"), OCR ulang 300 dpi 1,03% - sisanya
     sebagian besar nama tempat. Return (words, source).
     """
-    try:
-        ocr_words = extract_words_ocr(page, OCR_DPI / 72, OCR_LANG)
-    except Exception as exc:
-        if verbose:
-            print(f"[OCR ERROR] {filename} hal.{page.number + 1}: {exc}")
-        return layer_words, "ocr_layer"
     layer_ratio = _unknown_word_ratio(layer_words, dict_set, stemmer, categories)
     ocr_ratio = _unknown_word_ratio(ocr_words, dict_set, stemmer, categories)
     if verbose:
-        print(f"[REOCR] {filename} hal.{page.number + 1}: kata tak dikenal layer {layer_ratio:.1%}, OCR {ocr_ratio:.1%}")
+        print(f"[REOCR] {label}: kata tak dikenal layer {layer_ratio:.1%}, OCR {ocr_ratio:.1%}")
     return (ocr_words, "ocr") if ocr_ratio < layer_ratio else (layer_words, "ocr_layer")
 
 
@@ -3554,6 +4197,86 @@ class DocumentAnalysis:
     english_pages: int = 0
 
 
+def _extract_pages(
+    doc: fitz.Document, filename: str, dict_set, stemmer, categories, verbose: bool, ocr_enabled: bool,
+    progress: Optional[Callable], ocr_pages: Optional[dict],
+) -> list:
+    """
+    [(nomor halaman, words, source)] untuk semua halaman, words kosong kalau
+    tidak terbaca. Teks native dibaca dan halaman scan dirender berurutan di
+    thread ini; hanya proses Tesseract yang berjalan paralel (OCR_WORKERS).
+    Gambar yang menunggu dibatasi supaya memori tidak mengikuti tebal dokumen.
+
+    ocr_pages (nomor halaman -> words hasil OCR): halaman yang sudah ada di
+    dalamnya tidak di-OCR lagi, hasil OCR baru ditambahkan ke dalamnya.
+    """
+    page_total = len(doc)
+    pages = [None] * page_total
+    waiting = deque()  # (index, layer_words | None, future)
+    done = 0
+
+    def finish_ocr(index: int, layer_words: Optional[list], read: Callable) -> None:
+        label = f"{filename} hal.{index + 1}"
+        try:
+            words = read()
+        except Exception as exc:
+            if verbose:
+                print(f"[OCR ERROR] {label}: {exc}")
+            pages[index] = (index + 1, [], "ocr") if layer_words is None else (index + 1, layer_words, "ocr_layer")
+            return
+        if ocr_pages is not None:
+            # Salinan: kata di `pages` masih diubah di tempat (perbaikan encoding).
+            ocr_pages[index + 1] = [dict(item) for item in words]
+        if layer_words is None:
+            pages[index] = (index + 1, words, "ocr")
+        else:
+            pages[index] = (
+                index + 1, *_better_ocr_text(layer_words, words, dict_set, stemmer, categories, verbose, label)
+            )
+
+    def finish_oldest() -> None:
+        nonlocal done
+        _report(progress, "extract", done, page_total, "ocr")
+        index, layer_words, future = waiting.popleft()
+        finish_ocr(index, layer_words, future.result)
+        done += 1
+
+    zoom = OCR_DPI / 72
+    with ThreadPoolExecutor(max_workers=OCR_WORKERS) as pool:
+        try:
+            for index, page in enumerate(doc):
+                _report(progress, "extract", done, page_total, "ocr" if waiting else "")
+                layer_words = None
+                has_text = len(page.get_text().strip()) >= NATIVE_TEXT_THRESHOLD
+                if has_text or not ocr_enabled:
+                    words = extract_words(page)
+                    source = "native"
+                    if has_text and is_ocr_text_layer(page):
+                        source = "ocr_layer"
+                    elif has_text:
+                        mark_italic_words(page, words)
+                    if source == "native" or not (ocr_enabled and REOCR_TEXT_LAYER):
+                        pages[index] = (index + 1, words, source)
+                        done += 1
+                        continue
+                    layer_words = words
+                if ocr_pages is not None and index + 1 in ocr_pages:
+                    cached = [dict(item) for item in ocr_pages[index + 1]]
+                    finish_ocr(index, layer_words, lambda words=cached: words)
+                    done += 1
+                    continue
+                waiting.append((index, layer_words, pool.submit(ocr_image, render_page_image(page, zoom), zoom, OCR_LANG)))
+                if len(waiting) > OCR_WORKERS + 1:
+                    finish_oldest()
+            while waiting:
+                finish_oldest()
+        except BaseException:
+            pool.shutdown(wait=False, cancel_futures=True)
+            raise
+    _report(progress, "extract", page_total, page_total)
+    return pages
+
+
 def analyze_pdf(
     doc: fitz.Document,
     pdf_path: Path,
@@ -3565,52 +4288,28 @@ def analyze_pdf(
     ocr_enabled: bool = True,
     progress: Optional[Callable] = None,
     ocr_confusions: Optional[set] = None,
+    ocr_pages: Optional[dict] = None,
 ) -> DocumentAnalysis:
     """
     Extract (native, fallback OCR per halaman) -> perbaikan encoding per
     dokumen -> metadata -> classify, tanpa mengubah `doc`. Dipisah dari
     process_pdf supaya evaluasi korpus (eval/) tidak perlu menulis PDF.
     `progress(stage, done, total, note)` dipanggil per halaman (lihat _report).
+    ocr_pages: hasil OCR per halaman dari pemeriksaan sebelumnya (lihat _extract_pages).
     """
     year = detect_document_year(pdf_path, doc)
     page_total = len(doc)
 
     # Pass 1: ekstraksi seluruh halaman dulu, karena perbaikan encoding
     # dipelajari dari statistik satu dokumen penuh.
-    pages = []
-    pages_skipped = 0
-    for page_number, page in enumerate(doc, start=1):
-        _report(progress, "extract", page_number - 1, page_total)
-        native_text = page.get_text().strip()
-
-        if len(native_text) >= NATIVE_TEXT_THRESHOLD:
-            words = extract_words(page)
-            source = "ocr_layer" if is_ocr_text_layer(page) else "native"
-            if source == "native":
-                mark_italic_words(page, words)
-            elif ocr_enabled and REOCR_TEXT_LAYER:
-                _report(progress, "extract", page_number - 1, page_total, "ocr")
-                words, source = _better_ocr_text(page, words, dict_set, stemmer, categories, verbose, pdf_path.name)
-        elif ocr_enabled:
-            _report(progress, "extract", page_number - 1, page_total, "ocr")
-            try:
-                words = extract_words_ocr(page, OCR_DPI / 72, OCR_LANG)
-            except Exception as exc:
-                if verbose:
-                    print(f"[OCR ERROR] {pdf_path.name} hal.{page_number}: {exc}")
-                words = []
-            source = "ocr"
-        else:
-            words = extract_words(page)
-            source = "native"
-
-        if not words:
-            pages_skipped += 1
-            if verbose:
-                print(f"[SKIP HAL] {pdf_path.name} hal.{page_number}: tidak ada teks (native maupun OCR)")
-            continue
-        pages.append((page_number, words, source))
-    _report(progress, "extract", page_total, page_total)
+    pages = _extract_pages(
+        doc, pdf_path.name, dict_set, stemmer, categories, verbose, ocr_enabled, progress, ocr_pages
+    )
+    for page_number, words, _ in pages:
+        if not words and verbose:
+            print(f"[SKIP HAL] {pdf_path.name} hal.{page_number}: tidak ada teks (native maupun OCR)")
+    pages_skipped = sum(not words for _, words, _ in pages)
+    pages = [page for page in pages if page[1]]
 
     encoding_fixes = learn_encoding_fixes(pages, dict_set, stemmer)
     all_candidates = apply_encoding_fixes(pages, encoding_fixes, pdf_path.name, dict_set, stemmer)
@@ -3637,9 +4336,9 @@ def analyze_pdf(
     if not DETECT_METADATA:
         metadata_fields = []
     elif english_dominant:
-        metadata_fields = detect_metadata_en(pages, pdf_path.name)
+        metadata_fields = detect_metadata_en(pages, pdf_path.name, page_total)
     else:
-        metadata_fields = detect_metadata(pages)
+        metadata_fields = detect_metadata(pages, page_total)
     meta_candidates = metadata_candidates(metadata_fields, pdf_path.name, pages[0][0] if pages else 1)
 
     # Pass 2: rejoin + klasifikasi per halaman. Halaman Inggris digabung memakai
@@ -3665,12 +4364,23 @@ def analyze_pdf(
     document_categories = {
         **categories,
         "document_names": _signer_name_tokens(metadata_fields),
+        "check_rare_kbbi": any(
+            field.field == "jenis" and field.normalized in CORPUS_DOCUMENT_TYPES for field in metadata_fields
+        ),
         "document_token_counts": document_token_counts,
         "document_vocabulary": document_vocabulary,
         # Kata dictionary (exact) yang dipakai di dokumen ini: dasar konfirmasi
         # saran kandidat REVIEW di _attested_suggestion.
         "document_dictionary_words": sorted(document_vocabulary & dict_set),
     }
+    # Bigram dokumen untuk detect_real_word (halaman native berbahasa Indonesia).
+    document_categories["document_bigrams"] = Counter(
+        pair
+        for page_number, words, source in pages
+        if source == "native" and languages[page_number] == "id"
+        for tokens in (realword_tokens(words),)
+        for pair in zip(tokens, tokens[1:])
+    )
     english_categories = {
         **document_categories,
         "document_dictionary_words": sorted(document_vocabulary & (categories.get("english") or set())),
@@ -3690,6 +4400,7 @@ def analyze_pdf(
                 categories=english_categories if english else document_categories,
                 source=source,
                 historical_era=historical_era,
+                historical_document=historical_document,
                 language=languages[page_number],
             )
         )
@@ -3699,6 +4410,15 @@ def analyze_pdf(
                 if english
                 else detect_context_spacing(words, page_number, pdf_path.name, dict_set, stemmer, document_categories)
             )
+            # Typo kata sah: hanya halaman native berbahasa Indonesia dan bukan dokumen
+            # berejaan lama. Kata yang sudah punya kandidat lain (mis. "dangan" dari
+            # aturan stem) tidak ditandai dua kali.
+            if DETECT_REAL_WORD and not english and not historical_document:
+                taken = {(c.page, c.block, c.line, c.word) for c in all_candidates if c.page == page_number}
+                all_candidates.extend(
+                    c for c in detect_real_word(words, page_number, pdf_path.name, document_categories)
+                    if (c.page, c.block, c.line, c.word) not in taken
+                )
 
     _report(progress, "classify", len(pages), len(pages))
 
@@ -3738,6 +4458,7 @@ def process_pdf(
     ocr_enabled: bool = True,
     progress: Optional[Callable] = None,
     ocr_confusions: Optional[set] = None,
+    ocr_pages: Optional[dict] = None,
 ) -> dict:
     """
     Proses satu PDF end-to-end: analyze_pdf -> highlight -> save.
@@ -3745,7 +4466,8 @@ def process_pdf(
     """
     doc = fitz.open(pdf_path)
     analysis = analyze_pdf(
-        doc, pdf_path, dict_set, dict_list, stemmer, categories, verbose, ocr_enabled, progress, ocr_confusions
+        doc, pdf_path, dict_set, dict_list, stemmer, categories, verbose, ocr_enabled, progress, ocr_confusions,
+        ocr_pages,
     )
     _report(progress, "output", 0, 1)
     all_candidates = analysis.candidates
@@ -3769,6 +4491,7 @@ def process_pdf(
     summary_path = output_dir / f"{stem}_summary.csv"
     metadata_path = output_dir / f"{stem}_metadata.csv"
 
+    page_count = len(doc)
     doc.save(checked_pdf_path)
     doc.close()
 
@@ -3778,10 +4501,11 @@ def process_pdf(
         export_metadata_csv(metadata_fields, metadata_path)
     _report(progress, "output", 1, 1)
     metadata = {f.field: f.value for f in metadata_fields if f.category in METADATA_GROUP_CATEGORIES.values()}
-    metadata_issues = sum(
-        1
-        for f in metadata_fields
-        if f.category == METADATA_MISMATCH or (f.category == METADATA_MISSING and f.status == "REVIEW")
+    missing_required = [f for f in metadata_fields if f.category == METADATA_MISSING and f.status == "REVIEW"]
+    # Dokumen scan tanpa teks dihitung satu isu (sama dengan satu label margin-nya).
+    image_only = bool(missing_required) and all(f.detail == IMAGE_ONLY_DETAIL for f in missing_required)
+    metadata_issues = sum(1 for f in metadata_fields if f.category == METADATA_MISMATCH) + (
+        1 if image_only else len(missing_required)
     )
 
     high_count = sum(1 for c in all_candidates if c.status == "HIGH")
@@ -3822,6 +4546,7 @@ def process_pdf(
         "high": high_count,
         "review": review_count,
         "categories": dict(category_counts),
+        "pages": page_count,
         "pages_skipped": pages_skipped,
         "metadata": metadata,
         "metadata_issues": metadata_issues,
@@ -3939,7 +4664,8 @@ def build_corpus_lexicon(
 def main():
     global HIGH_THRESHOLD, REVIEW_THRESHOLD, MIN_WORD_LENGTH, OCR_LANG
     global OCR_DPI, NATIVE_TEXT_THRESHOLD, FREQUENCY_THRESHOLD, OCR_UNCERTAIN_THRESHOLD, SHOW_OCR_NOISE
-    global MARGIN_NOTES, SHOW_UNVERIFIED, DETECT_METADATA, REOCR_TEXT_LAYER
+    global MARGIN_NOTES, SHOW_UNVERIFIED, DETECT_METADATA, REOCR_TEXT_LAYER, DETECT_REAL_WORD, REAL_WORD_THRESHOLD, \
+        OCR_WORKERS
 
     # PDF (terutama hasil OCR/simbol asing) bisa berisi karakter yang tidak ada
     # di codepage default console Windows (mis. minus unicode '−', huruf Sirilik).
@@ -4015,6 +4741,24 @@ def main():
         help="Jangan deteksi metadata peraturan (judul, penetapan, pengundangan, LN/TLN) dan <stem>_metadata.csv",
     )
     parser.add_argument(
+        "--ocr-workers",
+        type=int,
+        default=OCR_WORKERS,
+        help=f"Proses Tesseract yang berjalan bersamaan (default: {OCR_WORKERS}, atau env TYPO_OCR_WORKERS)",
+    )
+    parser.add_argument(
+        "--no-real-word",
+        action="store_true",
+        help="Jangan deteksi typo yang berupa kata sah (REAL_WORD, n-gram korpus)",
+    )
+    parser.add_argument(
+        "--real-word-threshold",
+        type=float,
+        default=REAL_WORD_THRESHOLD,
+        help=f"Selisih skor n-gram minimal untuk REAL_WORD (default: {REAL_WORD_THRESHOLD}, setelan ketat; "
+        "2.34 = sedang: lebih banyak typo tertangkap, alarm palsu kira-kira dua kali lipat)",
+    )
+    parser.add_argument(
         "--build-corpus-lexicon",
         action="store_true",
         help="Bangun <dictionary>/corpus_terms.txt dari PDF di --input lalu keluar (tanpa deteksi typo)",
@@ -4040,6 +4784,9 @@ def main():
     MARGIN_NOTES = not args.no_margin_notes
     SHOW_UNVERIFIED = args.show_unverified
     DETECT_METADATA = not args.no_metadata
+    DETECT_REAL_WORD = not args.no_real_word
+    REAL_WORD_THRESHOLD = args.real_word_threshold
+    OCR_WORKERS = max(1, args.ocr_workers)
     REOCR_TEXT_LAYER = not args.keep_ocr_layer
 
     kbbi_path = args.kbbi or (args.dictionary / "kbbi.csv")

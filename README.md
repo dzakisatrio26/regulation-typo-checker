@@ -27,12 +27,16 @@ typo_detector/
 │   ├── historical_terms.txt # ejaan historis untuk review manual
 │   ├── historical_replacements.txt # saran ejaan modern (old<TAB>modern)
 │   ├── technical_terms.txt  # istilah teknis/domain yang diterima
+│   ├── old_spelling_variants.txt # ejaan lama tidak baku ("fihak"): hanya dicatat di CSV
+│   ├── kbbi_keep.txt        # kata sah yang langka di korpus, tidak ditandai aturan typo lemah
 │   ├── corpus_sample.txt    # daftar PDF sampel untuk --build-corpus-lexicon (V1)
 │   ├── corpus_lexicon.csv   # statistik token korpus (build_corpus_lexicon.py)
 │   ├── corpus_bigrams.csv   # frekuensi "di X"/"ke X" di korpus (build_corpus_lexicon.py)
 │   ├── corpus_terms.txt     # kosakata korpus yang dianggap valid (build_corpus_lexicon.py)
 │   ├── english_words.txt    # wordlist Inggris SCOWL (build_english_words.py)
 │   ├── wilayah.txt          # token nama wilayah administratif (build_wilayah.py)
+│   ├── realword_ngrams.npz, realword_confusion.json  # model typo kata sah (eval/realword/build_ngrams.py --export)
+│   ├── realword_exclude.txt # pasangan yang tidak diperiksa sebagai typo kata sah
 │   └── LICENSE-SCOWL.txt, LICENSE-WILAYAH.txt
 ├── eval/                   # sampel evaluasi tetap, scanner korpus, pembanding run, gold set
 ├── build_corpus_lexicon.py, build_english_words.py, build_wilayah.py
@@ -40,7 +44,7 @@ typo_detector/
 ├── img_sample_test/        # capture false detection (sumber regression test)
 ├── tests/                  # regression test (unittest)
 ├── api/check.py            # endpoint web (Vercel Python Function) + server uji lokal
-├── public/index.html       # halaman upload PDF
+├── public/                 # web gabungan: index.html (pilih alat), typo.html, tabel.html
 ├── vercel.json, .vercelignore
 ├── .venv/                  # virtual environment (lokal, tidak perlu dikomit)
 ├── requirements.txt
@@ -98,12 +102,15 @@ Opsi lain:
 --ocr-uncertain-threshold N  default: 75 (confidence OCR di bawah nilai ini -> OCR_UNCERTAIN)
 --native-text-threshold N     default: 20   (panjang native text minimal sebelum fallback OCR)
 --no-ocr                      matikan OCR fallback sama sekali
+--ocr-workers N               default: 3    (proses Tesseract bersamaan; env TYPO_OCR_WORKERS)
 --keep-ocr-layer              jangan OCR ulang halaman scan yang sudah punya text layer OCR (lebih cepat)
 --frequency-threshold N       default: 2    (kata HIGH berulang identik >=N kali/dokumen -> REVIEW; 0 = matikan)
 --show-ocr-noise              highlight juga OCR_ARTIFACT/OCR_UNCERTAIN di PDF (default: hanya di CSV)
 --show-unverified             highlight juga kandidat UNVERIFIED (default: hanya di CSV)
 --no-margin-notes             jangan tambahkan kolom keterangan di kanan halaman
 --no-metadata                 jangan deteksi metadata peraturan (dan tidak menulis <stem>_metadata.csv)
+--no-real-word                jangan deteksi typo yang berupa kata sah (REAL_WORD)
+--real-word-threshold N       default: 3.48 (setelan ketat; 2.34 = sedang)
 --build-corpus-lexicon        bangun dictionary/corpus_terms.txt dari PDF di --input lalu keluar
 --corpus-min-docs N           default: 3    (minimal jumlah dokumen berbeda untuk masuk leksikon korpus)
 --verbose
@@ -120,7 +127,9 @@ Menjalankan regression test (dari folder `typo_detector`):
 ```
 typo_detector/
 ├── api/check.py     # endpoint POST /api/check (Vercel Python Function) + server uji lokal
-├── public/index.html  # upload, preview PDF hasil pemeriksaan, sidebar temuan, unduh PDF/CSV
+├── public/index.html  # halaman awal: pilih alat (Typo Checker / Perapih Tabel)
+├── public/typo.html   # Typo Checker: upload, preview PDF hasil pemeriksaan, sidebar temuan, unduh PDF/CSV
+├── public/tabel.html  # Perapih Tabel PDF (lihat ../table_detector/README.md); berjalan penuh di browser
 ├── public/release-notes.md  # catatan rilis V0 s.d. terbaru, ditampilkan di halaman web
 ├── vercel.json      # konfigurasi function (maxDuration, file yang ikut di-bundle)
 └── .vercelignore    # .venv, input/, output/, tmp/, eval/, dst tidak ikut di-upload
@@ -130,7 +139,19 @@ typo_detector/
 `X-Filename`), menjalankan `process_pdf` di folder sementara, lalu mengembalikan JSON berisi
 ringkasan, baris CSV, dan PDF bertanda (base64). Tidak ada file yang disimpan.
 
-Alur halaman web (V2):
+**Web gabungan.** Folder `public/` adalah satu web untuk dua alat:
+
+- `/` (`index.html`) adalah halaman awal untuk memilih alat.
+- **Typo Checker** ada di `typo.html`, memakai `/api/check`.
+- **Perapih Tabel** ada di `tabel.html`. Alat ini statis: tidak memakai server, dan PDF tidak diunggah.
+- Bilah **Alat Verifikator** di atas setiap halaman dipakai untuk berpindah alat.
+- Sumber, uji, dan catatan rilis Perapih Tabel ada di `../table_detector/`.
+- **Mode terang/gelap.** Tombol bulan/matahari di bilah atas mengganti mode untuk semua halaman.
+  - Pilihan disimpan di browser (`localStorage` `alatVerifikator.theme`); tanpa pilihan, mode mengikuti pengaturan sistem.
+  - Warna diatur lewat token CSS di `:root` (terang) dan `:root[data-theme="dark"]` (gelap).
+  - Skrip kecil di `<head>` setiap halaman memasang `data-theme` sebelum halaman tampil.
+
+Alur halaman Typo Checker (V2):
 
 1. Unggah PDF lalu klik **Periksa**. Begitu file dipilih, browser memeriksa jenis dokumen
    dengan PDF.js (sampel maksimal 30 halaman). Ada dua jenis halaman hasil scan yang dicari:
@@ -327,6 +348,8 @@ Alternatif lewat GitHub: push repo (pastikan `.venv/`, `input/`, `output/` tidak
 - (tidak di-highlight, V2): `PROPER_NAME` (nama tempat/orang), `FOREIGN_TERM` di dalam
   kalimat berbahasa Inggris, dan `HISTORICAL_SPELLING` di dokumen berejaan lama. Semuanya
   tetap tercatat di CSV.
+- Biru keunguan (V2.7): `REAL_WORD`, kata sah yang kemungkinan salah ketik dari kata lain
+  (`kepala` untuk *kepada*), status `REVIEW`
 - Ungu muda: `OCR_ARTIFACT` (hanya dengan `--show-ocr-noise`)
 - Abu-abu: `OCR_UNCERTAIN` (hanya dengan `--show-ocr-noise`)
 
@@ -656,6 +679,14 @@ Batasan:
 - Halaman OCR dengan salah baca pada kata anchor (`Disahkan`, `NOMOR`, `pada tanggal`)
   menyebabkan field terkait dilaporkan `MISSING`. Di V2, halaman `ocr_layer` di-OCR ulang
   (lihat [Perubahan V2](#perubahan-v2)), sehingga kasus ini berkurang kalau Tesseract tersedia.
+- **Halaman gambar tanpa teks tanpa OCR** (Vercel, atau `--no-ocr`): field yang hilang diberi
+  keterangan "mungkin ada di halaman gambar tanpa teks yang belum di-OCR (hal. …)", untuk
+  dokumen Indonesia maupun Inggris (V2.7.1). Kalau **seluruh** halaman berupa gambar (scan
+  murni, mis. UU 6/1997), semua field wajib diberi keterangan `IMAGE_ONLY_DETAIL`.
+  Keterangan itu menyarankan OCR, misalnya Acrobat: Scan & OCR > Recognize Text, lalu simpan.
+  Di PDF hasil hanya ada **satu** label margin ("hasil scan tanpa teks; perlu OCR"), bukan
+  satu label per field, dan dokumen dihitung satu isu metadata. Di web, peringatannya
+  menyarankan menjalankan OCR lalu mengunggah ulang.
 
 ## Perubahan V2
 
@@ -674,6 +705,14 @@ pembangunan leksikon korpus (hold-out).
 .\.venv\Scripts\python eval\scan_typo.py --sample eval\sample_v2.txt --out tmp\runs\NAMA [--ocr]
 .\.venv\Scripts\python eval\compare_runs.py tmp\runs\SEBELUM tmp\runs\SESUDAH
 .\.venv\Scripts\python eval\evaluate.py --gold eval\gold.csv --run tmp\runs\NAMA
+```
+
+Recall typo non-word diukur terpisah dengan benchmark sintetis (lihat
+[9. Typo satu huruf yang terlewat](#9-typo-satu-huruf-yang-terlewat-v26)):
+
+```powershell
+.\.venv\Scripts\python eval\nonword\make_benchmark.py --sample eval\sample_v2.txt   # ±1,5 menit, sekali
+.\.venv\Scripts\python eval\nonword\run.py --name NAMA [--compare SEBELUM]          # ±1,5 menit
 ```
 
 `scan_typo.py` menjalankan `analyze_pdf` (tanpa menulis PDF), lalu menulis `candidates.csv`
@@ -819,7 +858,22 @@ sampel: 8 awalan terpisah, 141 kata depan serangkai, 5 kata ulang, dan 10 kata g
 
 ### 7. OCR
 
-Scan murni tanpa text layer jarang ditemukan di korpus. Scan modern (2020+) umumnya sudah
+Scan murni tanpa text layer jarang ditemukan di korpus. Pada empat halaman pertama tiap
+PDF (pemeriksaan V2.7.1):
+
+| | UU | PP | Perpres |
+|---|---|---|---|
+| Teks ketikan | 1.404 | 2.704 | 839 |
+| Scan + teks OCR tak terlihat | 232 | 295 | 561 |
+| Scan tanpa teks sama sekali | 3 | 6 | 1 |
+
+Teks hasil scan yang bisa diblok di viewer PDF hampir selalu berasal dari lapisan OCR tak
+terlihat itu. Pengecualiannya 10 scan murni seperti UU 6/1997, yang tetap bisa diblok di
+Adobe Acrobat karena Acrobat menjalankan OCR sendiri di memori. Lapisan teks itu tidak
+tersimpan di file kecuali disimpan ulang, sehingga di Chrome/Edge atau di detektor tanpa OCR
+dokumennya tidak punya teks.
+
+Scan modern (2020+) umumnya sudah
 punya text layer OCR tak terlihat dari JDIH (`ocr_layer`), dan kualitasnya buruk. Uji
 dilakukan pada 24 halaman dari 6 PDF `ocr_layer`. Angka di tabel adalah persentase kata
 ≥3 huruf yang tidak dikenal dictionary maupun korpus:
@@ -948,14 +1002,226 @@ dokumen scan Indonesia, 5 hasilnya identik; di UU 81/2024 satu halaman berganti 
 (+1 `OCR_REVIEW`, metadata tetap). Pada 142 dokumen Indonesia tanpa OCR, metadata dan temuan
 identik dengan versi sebelumnya.
 
+### 9. Typo satu huruf yang terlewat (V2.6)
+
+`eval/gold.csv` hanya berisi kandidat yang sudah ditemukan detektor, sehingga typo yang
+terlewat tidak pernah terukur. `eval/nonword/` menutup celah ini:
+- `make_benchmark.py` mengekstrak 142 dokumen hold-out dengan `analyze_pdf` tanpa OCR
+  (halaman native berbahasa Indonesia, konteks dokumen sama dengan produksi);
+- lalu menyuntikkan satu typo ke kata sah di posisi acak, 800 butir per jenis: ganti huruf
+  (70% tombol bersebelahan), huruf hilang, sisip, ganda, tukar;
+- mutasi yang kebetulan menjadi kata sah (7% untuk ganti huruf, 14% untuk huruf hilang) tidak
+  dipakai, karena itu ranah [`eval/realword/`](eval/realword/README.md);
+- `run.py` mencatat recall per jenis × panjang kata dan gerbang yang menelan typo, serta
+  jumlah tanda di teks bersih.
+
+Hasil pengukuran V2.5 mengungkap empat kebocoran:
+
+| Penyebab | Contoh yang lolos | Porsi typo |
+|---|---|---|
+| `fuzz.ratio` menghitung satu substitusi sebagai dua operasi, sehingga kata 5–8 huruf hanya mendapat 80–87,5, di bawah `REVIEW_THRESHOLD` | `dengsn`, `bebetapa`, `adlaah` | 17% |
+| Kata < 5 huruf tidak diperiksa | `yng`, `untk`, `atua` | 15% |
+| Kolam saran hanya kata dasar KBBI, jadi typo kata berimbuhan tidak punya target | `dilakukn` (skor terbaik `dilamun` 80) | (bagian dari baris 1) |
+| Stemmer menerima kata kalau stem apa pun ada di KBBI, termasuk entri 2–3 huruf | `memberikn` (stem `ikn`), `pertauran` | 5% |
+
+Perbaikan:
+- **Kolam saran** = dictionary + token korpus valid yang muncul di ≥20 dokumen
+  (`suggestion_set`). Dua jenis token dikecualikan:
+  - typo yang ter-copy-paste dan lolos stemmer (`peratuan` 24 dokumen vs peraturan 4.463,
+    `dangan`, `pemeritah`), yaitu token yang berjarak satu huruf dari kata umum yang ≥20×
+    lebih sering;
+  - kata depan serangkai (`didaerah`).
+  Bentuk berhubung korpus (`ketentuan-ketentuan`) hanya dipakai untuk token berhubung, karena
+  `warganegara` sempat menjadi HIGH → `warga-negara`.
+- **Jarak edit.** Kalau skor fuzzy di bawah 88, token tetap menjadi kandidat jika berjarak satu
+  huruf (hapus, sisip, ganti, tukar) dari kolam saran. Kata ≥9 huruf boleh berjarak dua huruf
+  dari kata umum (`silaksankan` → dilaksanakan).
+- **Kata 3–4 huruf** yang berjarak satu huruf dari kata umum (`yng`, `Dcsa`, `Pasl`).
+  Singkatan kapital, angka Romawi, wordlist Inggris, dan gazetteer dilewati.
+- **Lolos stemmer tetapi tidak lazim di korpus** (`seperi`, `transpotasi`, `dangan`).
+- **Typo judul kapital** (`TENTNG`) tidak lagi dianggap singkatan.
+
+Untuk tiga aturan terakhir dan jarak edit, token yang ada di korpus baru dianggap sah kalau kata
+umum terdekatnya kurang dari 200× lebih sering (`CORPUS_TYPO_DF_RATIO`). Contohnya `yng`
+(6 dokumen) vs `yang` (4.761). Kata sah yang paling dekat ke ambang ini adalah `tegasnya` (147×)
+dan `teratas` (108×).
+
+Buktinya lebih lemah daripada skor ≥88, jadi hasilnya selalu **TYPO REVIEW**, dengan `detail`
+yang menyebut aturannya. Aturan ini juga tidak berlaku pada:
+- dokumen ejaan lama, halaman OCR, potongan bertanda hubung, dan token yang muncul >2× di
+  dokumen;
+- kata miring, frasa asing, dan kata Inggris (`"go public"`);
+- nama, yaitu cukup satu bukti: penanda geografis **atau** gazetteer (`Kabupaten Hajati`);
+- saran yang bukan kata umum, kecuali dipakai di dokumen yang sama.
+
+Hasil (`eval/nonword`, 3.999 butir):
+
+| Jenis typo | V2.5 | V2.6 | Split B (V2.6) |
+|---|---|---|---|
+| Ganti huruf | 30,9% | 82,6% | 85,4% |
+| Huruf hilang | 53,6% | 83,4% | 82,7% |
+| Huruf sisip | 83,9% | 95,5% | 95,6% |
+| Huruf ganda | 81,2% | 91,5% | 91,7% |
+| Tukar huruf | 51,6% | 87,5% | 87,3% |
+| **Total** | **60,2%** | **88,1%** | **88,5%** |
+
+Saran koreksi tepat pada 97,7% typo yang tertangkap. Dari sisa yang lolos, 4,8% adalah kata
+pendek yang menjadi 2 huruf (`pd`) atau kebetulan kata Inggris (`bag` dari *bagi*), dan 2,7%
+tidak punya target satu huruf.
+
+Pada teks bersih 142 dokumen (281.076 kata), tanda naik dari 0,91 ke 1,12 per 1.000 kata
+(+59, tidak ada yang hilang). Hasil pemeriksaan manual atas 59 tanda baru ada di
+`eval/nonword/missed_real.csv` (label usulan, perlu diverifikasi):
+- **49 typo asli** yang di V2.5 terlewat: `sepenuhnha`, `NOMNOR`, `dindangkannya`, `pejaknya`,
+  `barnag`, `Pasl`, `kegaitan`, `bertangung`, `Dcsa`, `mcliputi`;
+- 4 berasal dari teks OCR Perpres 49/2024 (`PRESIOEN`);
+- 6 alarm palsu: 4 ejaan lama tidak baku (`anggautanya`, `fihak`, `Mengesyahkan`), `kerja
+  samanya`, dan judul Belanda `Ordonantie`.
+
+Istilah sah `kejuangan` dan `fasa` ditambahkan ke `legal_terms.txt`.
+
+Pipeline penuh (`scan_typo.py`, tanpa OCR ulang):
+- highlight naik dari 926 ke 979, terdiri atas `TYPO` HIGH 85 → 97 dan REVIEW 155 → 202;
+- status HIGH lama tidak berubah;
+- `kegunaanya` dan `keanggotaanya` naik dari REVIEW ke HIGH, karena bentuk benarnya kini ada di
+  kolam saran;
+- di halaman `ocr_layer`, bertambahnya kandidat membuat lebih banyak pola salah baca OCR
+  dikenali, sehingga 11 `OCR_REVIEW` (`bagran`, `tah:un`) menjadi `OCR_ARTIFACT`.
+
+Waktu proses tidak berubah: UU 10/1994 (133 halaman) 3,9 detik, PP 28/2021 (309 halaman)
+6,4 detik.
+
+### 10. Typo berupa kata sah (`REAL_WORD`, V2.7)
+
+Typo yang kebetulan menghasilkan kata sah (`kepala` untuk *kepada*, `uang` untuk *yang*,
+`mengenal` untuk *mengenai*) lolos dari pemeriksaan kamus. V2.7 memasang hasil eksperimen
+[`eval/realword/`](eval/realword/README.md) ke detektor sebagai kategori `REAL_WORD`, dengan
+status REVIEW. Cara kerjanya:
+- **Confusion set** (`build_ngrams.py`):
+  - 682 pasangan kata sah yang berjarak satu huruf dan muncul di ≥50 dokumen;
+  - 236 pasangan **satu arah**, yaitu token korpus yang lolos stemmer tetapi tidak ada di KBBI
+    dan berjarak satu huruf dari kata umum yang ≥20× lebih sering. Sebagian besar adalah typo
+    yang ter-copy-paste dan di V2.6 masih dianggap sah: `kemanan`, `menganggu`, `bersangkuan`,
+    `dilakuan`, `belaku`. Kata sah seperti `dipasarkan` tidak ditandai, karena konteksnya
+    sendiri yang lazim.
+- **Pasangan yang dikecualikan** (`dictionary/realword_exclude.txt`, 45 pasangan):
+  - varian ejaan baku/tidak baku (`objek/obyek`, `izin/ijin`, `utang/hutang`, `diubah/dirubah`);
+  - pasangan yang sama-sama sah di konteks yang sama (`ditetapkan/diterapkan`,
+    `pejabat/penjabat`, `antara/antar`).
+  Pasangan jenis kedua dipilih dari **korpus latih**, bukan dari sampel eval, dengan
+  `eval/realword/selfflag.py`: ≥2% kemunculan kata itu di korpus sendiri sudah ditandai.
+  Pasangan yang lajunya tinggi karena korpusnya memang memuat typo itu sengaja dipertahankan,
+  misalnya `mengenal/mengenai`, `asal/pasal`, dan `darah/daerah` di "Rakyat Darah".
+- **Skor** sama dengan eksperimen: log(trigram + 0,3 × perkiraan dua bigram).
+  Kata ditandai kalau skor pasangan terbaik ≥ skor kata tertulis + `REAL_WORD_THRESHOLD`.
+- **Model ringkas** (`build_ngrams.py --export`):
+  - n-gram dengan hitungan <2 dibuang, lalu kunci disimpan sebagai hash 64-bit terurut +
+    hitungan numpy, sehingga 31 MB menjadi **5,8 MB** (`realword_ngrams.npz`);
+  - recall pada benchmark hampir sama dengan model penuh (82,1% vs 83,4%, sebelum pengecualian);
+  - waktu muat tidak berubah, dan pemeriksaan bertambah 0,2–0,9 detik per dokumen 133–309
+    halaman.
+- **Yang dilewati** (`detect_real_word`):
+  - halaman OCR atau berbahasa Inggris, dan dokumen berejaan lama;
+  - kata miring, singkatan kapital (`APBD`, `DPRD`), dan kata kapital di dalam rangkaian kata
+    kapital (nama tempat, judul);
+  - kata yang bigram kiri atau kanannya **muncul lagi di dokumen yang sama**. Typo jarang
+    berulang identik, sedangkan kolokasi sah memang berulang (`kawasan andalan`,
+    `tadah hujan`, `layanan pengaduan`).
+
+Kalibrasi memakai benchmark sintetis `eval/realword` (1.000 positif, 20.000 negatif;
+threshold disetel pada split A, dilaporkan pada split B):
+
+| Setelan | Threshold | Recall | Saran tepat | Alarm palsu / 1.000 kata |
+|---|---|---|---|---|
+| Sedang (`--real-word-threshold 2.34`) | 2,34 | 77,8% | 99% | 0,29 |
+| Ketat (default) | 3,48 | 73,5% | 99% | 0,15 |
+
+Aturan kolokasi dokumen memangkas alarm palsu dari 0,69 menjadi 0,29 dengan recall 79,7% →
+77,8%. Dua alternatif lain diuji dan tidak dipakai, karena pada alarm palsu yang sama
+recall-nya lebih rendah:
+- syarat konteks tertulis tidak lazim di korpus;
+- threshold per kata dari korpus latih.
+
+**Hasil di teks asli** (142 dokumen, 281.076 kata): 93 tanda `REAL_WORD` (0,33 per 1.000 kata),
+tanpa mengubah temuan lain. Hanya sekitar 6 yang typo atau penulisan tidak baku sungguhan:
+- `pasal ini dalah` → adalah;
+- `berlaku surat sampai dengan` → surut;
+- `dengan angkat 1560` → angka;
+- `itu sering dengan` → seiring;
+- `disharmoni dan dan`;
+- `berkerja`.
+
+Sisanya kata sah yang konteksnya jarang di korpus (`hak`/`hal`, `dana`/`dan`, `atas`/`atau`,
+`bahan`/`badan`), terutama di dokumen 1946–1967. Precision rendah ini konsekuensi base rate:
+typo kata sah di dokumen yang sudah terbit sangat jarang (±1 per 50.000 kata pada sampel), jadi
+alarm palsu 1 per 3.000 kata pun mendominasi. Karena itu kategorinya REVIEW dengan warna
+tersendiri. Untuk dokumen final yang jarang mengandung typo, setelan ketat lebih tenang. Untuk
+draf yang masih banyak salah ketik, setelan sedang lebih berguna.
+
+Membangun ulang (setelah korpus atau daftar pengecualian berubah):
+
+```powershell
+.\.venv\Scripts\python eval\realword\build_ngrams.py --exclude eval\sample_v2.txt   # ±5 menit, 8 proses
+.\.venv\Scripts\python eval\realword\build_ngrams.py --export                      # model ke dictionary/
+.\.venv\Scripts\python eval\realword\make_benchmark.py --sample eval\sample_v2.txt --negatives 20000
+.\.venv\Scripts\python eval\realword\run.py --compact                              # kalibrasi threshold
+.\.venv\Scripts\python eval\realword\selfflag.py 2.34                              # kandidat pengecualian
+```
+
+Kalau hanya `realword_exclude.txt` yang berubah, cukup jalankan `--export`, lalu `run.py --compact`.
+`run.py` belum menerapkan aturan kolokasi dokumen, karena aturan itu butuh konteks dokumen.
+Angka di tabel di atas dihitung dengan konteks dokumen dari `tmp/nonword/docs`.
+
+### 11. Kecepatan dan typo yang masih terlewat (V2.8)
+
+**Indeks saran (SymSpell).** `SuggestionIndex` memakai algoritma symmetric delete (jarak 2,
+awalan 7 huruf, verifikasi `rapidfuzz` OSA), menggantikan pemindaian 75 ribu kata per token tak
+dikenal. Klasifikasi 43 dokumen turun dari 37 ke 14-17 detik tanpa mengubah kata yang ditandai.
+Ambang REVIEW/HIGH dihitung dari skor tertinggi; urutan saran dihitung terpisah (jarak, dipakai
+di dokumen, frekuensi korpus): `myasarakat` kini → masyarakat, dulu `masarakat`. Token ≥11 huruf
+yang tidak ditemukan di indeks masih dipindai penuh.
+
+**Entri KBBI langka.** Hanya 10.632 dari 74.536 entri `kbbi.csv` pernah muncul di korpus. Typo
+yang kebetulan sama dengan entri langka (`berlau`, `entang`) dulu selalu dianggap sah. Kini
+ditandai TYPO REVIEW kalau ≥5 huruf dan berjarak satu huruf dari kata umum, kecuali terdaftar di
+`kbbi_keep.txt`. Aturan ini hanya aktif untuk jenis peraturan yang membentuk leksikon korpus
+(`CORPUS_DOCUMENT_TYPES`). Pada 84 Permen (`eval/sample_permen.txt`) aturan itu menandai 32 kata
+dan hampir semuanya sah (`angsa`, `silat`, `ukiran`).
+
+**Dokumen pra-1972 berejaan EYD.** Aturan typo lemah dulu dimatikan berdasarkan tahun. Dari 38
+dokumen pra-1972 di sampel, 35 sudah diketik ulang dengan EYD. Kini yang dilihat isinya
+(`historical_document`). Ejaan tidak baku zamannya (`fihak`, `anggauta`) ada di
+`old_spelling_variants.txt` dan hanya dicatat di CSV.
+
+**OCR paralel.** Halaman dirender berurutan, proses Tesseract berjalan paralel (`--ocr-workers`),
+masing-masing satu thread. UU 3/2022 (160 halaman, 130 scan): 592 detik → 269 (3 proses) atau 237
+(4 proses), teks identik. Dokumen scan yang diperiksa per bagian di web tidak lagi di-OCR dua
+kali: `api/check.py` menahan hasil OCR tahap 1 di memori (`OcrCache`).
+
+| `eval/nonword` | V2.7 | V2.8 |
+|---|---|---|
+| Recall | 88,1% | 92,5% |
+| Recall dokumen pra-1972 berejaan EYD | 56,8% | 95,6% |
+| Recall typo = entri KBBI langka (`benchmark_kbbi.jsonl`) | 0% | 27,0% |
+| Saran tepat | 97,7% | 97,6% |
+| Tanda di teks bersih per 1.000 kata | 1,12 | 1,17 |
+
+`kbbi_keep.txt` dan `old_spelling_variants.txt` sebagian disusun dari tanda palsu di sampel eval
+yang sama, jadi angka teks bersih sedikit optimistis. `make_benchmark.py --kbbi-only` membuat
+benchmark KBBI tanpa menimpa `benchmark.jsonl` (isinya bergeser kalau kamus berubah).
+
 ## Batasan V2
 
-- Gold set (`eval/gold.csv`) belum dianotasi, jadi precision dan recall belum terukur.
-  Angka di atas berupa jumlah kandidat dan hasil pemeriksaan manual.
-- Konteks kalimat baru mencakup pola dua kata (awalan/kata depan, kata ulang, kata ganda).
-  Kesalahan kata nyata (`pasar` untuk `pasal`) dan tata bahasa belum ditangani di detektor.
-  Eksperimennya ada di [`eval/realword/`](eval/realword/README.md). Pada typo sintetis,
-  trigram korpus menangkap 72–80% dengan 0,15–0,44 alarm palsu per 1.000 kata. IndoBERT
+- Gold set (`eval/gold.csv`) belum dianotasi, jadi precision belum terukur. Recall typo
+  non-word terukur lewat benchmark sintetis `eval/nonword/` (88% di V2.6), tetapi distribusi
+  typo nyata bisa berbeda. `eval/nonword/missed_real.csv` adalah awal gold set recall dari
+  dokumen sungguhan.
+- Typo yang ter-copy-paste di korpus dan lolos stemmer (`kemanan`, `menganggu`) hanya
+  ditangkap lewat konteks (`REAL_WORD`). Typo kata pendek yang menjadi kata 2 huruf (`pd`)
+  atau kata Inggris (`bag` dari *bagi*) belum diperiksa.
+- `REAL_WORD` hanya melihat satu kata di kiri dan kanan. Precision-nya di dokumen terbit rendah
+  (±6 dari 93 tanda pada sampel), terutama untuk pasangan kata yang sangat sering (`hak`/`hal`,
+  `atas`/`atau`) dan di dokumen lama. Tata bahasa belum ditangani. IndoBERT
   (`indolem/indobert-base-uncased`) hanya menambah 3–7 poin recall, dengan biaya PyTorch
   ±1,3 GB yang tidak muat di Vercel.
 - Kata depan serangkai (`diatas`, `didalam`) ditandai REVIEW sesuai PUEBI. Masalahnya,
@@ -968,6 +1234,6 @@ identik dengan versi sebelumnya.
   ada di gazetteer bergantung pada kata penanda.
 - Istilah sah yang dekat dengan kata umum (`infestasi` vs *investasi*) bisa ikut naik dari
   UNVERIFIED menjadi REVIEW.
-- OCR ulang menambah ±3 detik per halaman `ocr_layer`.
+- OCR tetap bagian paling lama: ±2 detik per halaman scan dengan 3 proses (V2.8).
 - Dictionary KBBI tetap bersifat umum. Istilah hukum baru yang belum ada di korpus atau di
   `legal_terms.txt` masih muncul sebagai REVIEW.

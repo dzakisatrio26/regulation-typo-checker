@@ -79,3 +79,6 @@ klausula
 konsideran
 darussalam
 bhinneka
+# V2.6: istilah sah yang dekat dengan kata umum (eval/nonword)
+kejuangan
+fasa

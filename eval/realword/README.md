@@ -3,7 +3,14 @@
 Typo yang kebetulan menghasilkan kata sah (`kepala` untuk *kepada*, `mengenal` untuk
 *mengenai*, `uang` untuk *yang*) lolos dari pemeriksaan kamus, sehingga sebelum eksperimen ini
 **0% terdeteksi**. Eksperimen ini membandingkan tiga cara mendeteksinya, sebagai dasar
-keputusan apakah IndoBERT layak dipasang. **Kode deteksi produksi belum diubah.**
+keputusan apakah IndoBERT layak dipasang.
+
+> **V2.7:** metode trigram sudah dipasang di detektor sebagai kategori `REAL_WORD`. Model
+> ringkasnya ada di `dictionary/` (`build_ngrams.py --export`), dan kalibrasinya memakai
+> `run.py --compact`. Perubahan dibanding eksperimen di bawah: daftar pengecualian
+> (`dictionary/realword_exclude.txt`, dipilih dengan `selfflag.py`), pasangan satu arah untuk
+> typo yang ter-copy-paste, dan aturan kolokasi dokumen. Lihat README utama, bagian
+> "10. Typo berupa kata sah". Angka di bawah adalah hasil eksperimen awal (V2.5).
 
 ## Cara mengulang
 
