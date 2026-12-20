@@ -317,6 +317,13 @@
     border-radius: 999px; padding: 2px 9px; font-size: .78rem; font-weight: 500;
   }
   .filter-chip[aria-pressed="false"] { opacity: .45; }
+  .context-option { display: flex; gap: 9px; align-items: flex-start; margin-top: 14px; cursor: pointer; }
+  .context-option[hidden] { display: none; }
+  .context-option input { margin: 3px 0 0; flex: none; }
+  .context-option strong { font-size: .92rem; font-weight: 600; }
+  .context-option small { display: block; color: var(--muted); font-size: .82rem; }
+  .context-note { font-size: .82rem; color: var(--muted); }
+  .link-btn { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
   .toggle { display: flex; gap: 6px; align-items: center; font-size: .82rem; color: var(--muted); }
   .list { flex: 1 1 auto; overflow-y: auto; margin: 0; padding: 0 0 24px; list-style: none; }
   .group-head {
@@ -426,6 +433,11 @@
       <div class="file-name" id="file-name" hidden></div>
       <div class="scan-note" id="scan-note" aria-live="polite" hidden></div>
     </label>
+    <label class="context-option" id="context-option" hidden>
+      <input type="checkbox" id="use-context" checked>
+      <span><strong>Periksa konteks (Gemini)</strong>
+        <small>Kalimat yang dicurigai dikirim ke Google. Matikan untuk rancangan yang belum terbit.</small></span>
+    </label>
     <div class="actions">
       <button id="submit" disabled>Periksa</button>
       <span class="status" id="status" aria-live="polite"></span>
@@ -486,6 +498,9 @@
           <input class="search" id="search" type="search" placeholder="Cari kata, saran, atau keterangan" aria-label="Cari temuan">
           <div class="filter-chips" id="filter-chips"></div>
           <label class="toggle"><input type="checkbox" id="show-hidden"> Tampilkan juga yang tidak di-highlight</label>
+          <div class="context-note" id="context-note" hidden><span id="context-text"></span>
+            <button class="link-btn" type="button" id="context-toggle" aria-pressed="false" hidden></button></div>
+          <div class="alert warn" id="context-warning" hidden></div>
           <div class="alert warn" id="ocr-warning" hidden></div>
           <div class="alert warn" id="process-note" hidden></div>
         </div>
@@ -575,6 +590,7 @@
   // Perkiraan waktu (uji lokal): halaman teks ±0,08 dtk, halaman scan ±3,5 dtk (OCR).
   const SECONDS_PER_TEXT_PAGE = 0.08;
   const SECONDS_PER_OCR_PAGE = 3.5;
+  const SECONDS_FOR_CONTEXT = 8;     // satu-dua permintaan ke Gemini per bagian
   const UPLOAD_SHARE = 6;            // persen progress bar untuk upload
   // Salinan ringan / split: respons memuat PDF hasil dalam base64 (+33%), jadi tiap
   // bagian dijaga di bawah ±83% batas server (2,5 MB untuk batas 3 MB Vercel), dan
@@ -595,6 +611,7 @@
     .then((config) => {
       if (config) serverConfig = { ...serverConfig, ...config };
       $("max-mb").textContent = formatMb(serverMaxBytes());
+      $("context-option").hidden = !serverConfig.context_available;
     })
     .catch(() => { /* server lama tanpa GET: anggap tidak diketahui */ });
   const objectUrls = [];
@@ -604,6 +621,7 @@
   let items = [];           // temuan kata
   let metaItems = [];       // field metadata
   let activeId = null;
+  let onlyFiltered = false; // daftar hanya menampilkan tanda yang disaring pemeriksa konteks
   const activeCategories = new Set();
 
   $("max-mb").textContent = DEFAULT_SERVER_MAX_MB;
@@ -914,9 +932,14 @@
     document.title = "Typo Checker PDF";
   });
 
+  // Header pemeriksa konteks; kosong kalau server tidak menyediakannya atau pengguna mematikannya.
+  function contextHeaders() {
+    return serverConfig.context_available && $("use-context").checked ? { "X-Context": "1" } : {};
+  }
+
   async function checkWholeFile(file, progress) {
     progress.beginPart(0, 1);
-    const result = await sendForCheck(file, file.name, progress);
+    const result = await sendForCheck(file, file.name, progress, contextHeaders());
     return { result, pdfBytes: base64ToBytes(result.checked_pdf), note: "" };
   }
 
@@ -1013,7 +1036,7 @@
     const blobs = parts.map((part) => new Blob([part.bytes], { type: "application/pdf" }));
     const twoPass = parts.length > 1 && Boolean(info && scanSummary(info).scanned);
     const steps = twoPass ? parts.length * 2 : parts.length;
-    const headers = {};
+    const headers = contextHeaders();
     if (twoPass) {
       const signatures = {};
       let minTokens = 3;
@@ -1103,6 +1126,14 @@
     const patterns = new Map();
     const fields = new Map();
     const mismatches = [];
+    const contexts = results.map(({ result }) => result.summary.context).filter(Boolean);
+    if (contexts.length) {
+      const total = (key) => contexts.reduce((sum, context) => sum + (context[key] || 0), 0);
+      merged.summary.context = {
+        checked: total("checked"), hidden: total("hidden"), added: total("added"),
+        note: [...new Set(contexts.map((context) => context.note).filter(Boolean))].join("; "),
+      };
+    }
     for (const { part, result } of results) {
       const offset = part.start;
       for (const row of result.rows) merged.rows.push({ ...row, page: Number(row.page) + offset });
@@ -1163,7 +1194,8 @@
     const totalPages = info ? info.total : 10;
     // Salinan ringan tidak bisa di-OCR ulang: halaman scan secepat halaman teks.
     const ocrSeconds = light || serverConfig.ocr_enabled === false ? 0.05 : SECONDS_PER_OCR_PAGE;
-    const stages = ["load", "extract", "classify", "output"];
+    const useContext = Boolean(contextHeaders()["X-Context"]);
+    const stages = ["load", "extract", "classify", ...(useContext ? ["context"] : []), "output"];
     let parts = 1;
     let part = 0;
     let start = {};
@@ -1174,6 +1206,7 @@
         load: 1,
         extract: summary ? (summary.textPages * 0.03 + summary.scannedPages * ocrSeconds) / parts : pages * 0.03,
         classify: pages * SECONDS_PER_TEXT_PAGE,
+        context: SECONDS_FOR_CONTEXT,
         output: 0.5 + pages * 0.02,
       };
       const sum = stages.reduce((total, stage) => total + weights[stage], 0);
@@ -1252,6 +1285,7 @@
             ? `OCR halaman ${Math.min(done + 1, total)} dari ${total} (hasil scan, lebih lambat)`
             : `Membaca halaman ${Math.max(done, 1)} dari ${total}`;
         } else if (stage === "classify") label = `Memeriksa kata, halaman ${Math.min(done + 1, total)} dari ${total}`;
+        else if (stage === "context") label = `Memeriksa konteks ${total} tanda`;
         else label = "Menyusun PDF hasil dan laporan";
         render();
       },
@@ -1360,6 +1394,17 @@
         "lalu simpan) dan unggah ulang file hasilnya, atau jalankan typo checker secara lokal."
       : `${skipped} halaman tanpa text layer (hasil scan) dilewati karena OCR ` +
         "tidak tersedia di server ini. Jalankan typo checker secara lokal untuk memeriksa halaman tersebut.";
+    const context = result.summary.context;
+    const filtered = items.filter((item) => item.filtered).length;
+    const added = items.filter((item) => item.row.context_verdict === "baru").length;
+    onlyFiltered = false;
+    $("context-note").hidden = !(filtered || added);
+    $("context-text").textContent = `Pemeriksa konteks: ${filtered} tanda disaring, ${added} typo baru ditemukan. `;
+    $("context-toggle").hidden = !filtered;
+    renderContextToggle();
+    $("context-warning").hidden = !(context && context.note);
+    $("context-warning").textContent = context && context.note
+      ? `Pemeriksa konteks tidak lengkap: ${context.note}. Tanda itu tampil apa adanya, tanpa disaring.` : "";
     $("process-note").hidden = !note;
     $("process-note").textContent = note;
 
@@ -1386,6 +1431,7 @@
       key: categoryKey(row),
       row,
       highlighted: row.highlighted === true || row.highlighted === "True",
+      filtered: row.context_verdict === "benar" && !(row.highlighted === true || row.highlighted === "True"),
     }));
     metaItems = (result.metadata || []).map((field, index) => ({
       id: `m${index}`,
@@ -1450,11 +1496,26 @@
   $("tab-findings").addEventListener("click", () => selectTab("findings"));
   $("tab-meta").addEventListener("click", () => selectTab("meta"));
 
+  function renderContextToggle() {
+    $("context-toggle").textContent = onlyFiltered ? "Kembali ke semua temuan" : "Lihat yang disaring";
+    $("context-toggle").setAttribute("aria-pressed", String(onlyFiltered));
+  }
+  $("context-toggle").addEventListener("click", () => {
+    onlyFiltered = !onlyFiltered;
+    renderContextToggle();
+    renderFilterChips();
+    renderFindingList();
+  });
+
+  // Saringan dasar daftar: yang di-highlight, semua, atau hanya yang disaring pemeriksa konteks.
+  function isListed(item) {
+    return onlyFiltered ? item.filtered : item.highlighted || $("show-hidden").checked;
+  }
+
   function renderFilterChips() {
-    const showHidden = $("show-hidden").checked;
     const counts = {};
     for (const item of items) {
-      if (!showHidden && !item.highlighted) continue;
+      if (!isListed(item)) continue;
       counts[item.key] = (counts[item.key] || 0) + 1;
     }
     const container = $("filter-chips");
@@ -1483,10 +1544,9 @@
   }
 
   function visibleItems() {
-    const showHidden = $("show-hidden").checked;
     const query = $("search").value.trim().toLowerCase();
     return items.filter((item) => {
-      if (!showHidden && !item.highlighted) return false;
+      if (!isListed(item)) return false;
       if (!activeCategories.has(item.key)) return false;
       if (!query) return true;
       const row = item.row;
@@ -1536,7 +1596,8 @@
       }
       const sub = document.createElement("div");
       sub.className = "item-sub";
-      sub.textContent = itemLabel(item) + (item.highlighted ? "" : " · tidak di-highlight");
+      sub.textContent = itemLabel(item) + (item.filtered ? " · disaring konteks" : item.highlighted ? "" : " · tidak di-highlight")
+        + (row.context_verdict === "baru" ? " · ditemukan dari konteks" : "");
       body.append(main, sub);
       const detail = [row.detail, row.alternatives && `alternatif: ${String(row.alternatives).replaceAll("|", ", ")}`]
         .filter(Boolean).join(" · ");

@@ -9,6 +9,26 @@ Cara menambah rilis: tulis bagian baru di PALING ATAS dengan format yang sama.
 Halaman web membaca file ini apa adanya; **tebal** dan `kode` didukung.
 -->
 
+## V3.0 | 20 Desember 2026 | Pemeriksa konteks: tanda keliru jauh berkurang
+
+Kalimat yang dicurigai kini dibaca ulang oleh **Gemini** sebelum hasilnya ditampilkan. Pada 77 dokumen uji, tanda yang memang salah ketik naik dari **68%** menjadi **96%** dari semua tanda yang tampil, dan 98,7% typo tetap terlihat.
+
+### Baru
+- **Periksa konteks (Gemini)**, kotak centang di halaman unggah. Tanda **perlu dicek** yang ternyata benar dalam kalimatnya disaring, misalnya `data dukung` (dulu disarankan *daya*) dan `nota kesepahaman` (dulu *kota*).
+- Tanda yang disaring tidak hilang. Klik **Lihat yang disaring** di daftar temuan; di CSV barisnya tetap ada, dengan alasannya di kolom `detail` dan nilai `benar` di kolom `context_verdict`.
+- **Typo baru dari konteks.** Kata sah yang salah tempat dan dulu terlewat kini bisa ditemukan, misalnya `«sering» dengan keluarnya peraturan` → *seiring*. Tandanya selalu **perlu dicek**, dengan keterangan *ditemukan dari konteks*.
+- Tanda yang dipertahankan dilengkapi alasan singkat.
+
+### Perbaikan
+- `pasca-Krisis`, `antar-Desa`, dan sejenisnya (unsur terikat di depan huruf kapital) tidak lagi ditandai, karena tanda hubungnya memang benar.
+
+### Batasan
+- **Kalimat yang dicurigai dikirim ke Google.** Yang dikirim potongan ±40 kata di sekitar kata itu, tanpa nama berkas dan nama pengguna. Pada tingkat gratis, Google boleh memakainya untuk pengembangan produk. **Matikan centangnya untuk rancangan yang belum terbit.**
+- Hanya halaman teks asli berbahasa Indonesia yang dinilai. Hasil OCR, ejaan lama, dan metadata tidak ikut dinilai.
+- Tanda **kuat** (HIGH) tidak pernah disaring, hanya diberi keterangan *mungkin benar*.
+- Kalau layanan penuh atau kuotanya habis, tanda tampil seperti V2.8 dan ada pemberitahuannya.
+- Penilaiannya bisa keliru. Pada dokumen uji, 4 dari 299 typo ikut tersaring.
+
 ## V2.8 | 15 Desember 2026 | Dokumen scan lebih cepat, typo yang terlewat berkurang
 
 Dokumen hasil scan selesai lebih dari dua kali lebih cepat. Pada uji 4.000 typo sintetis, typo yang terdeteksi naik dari **88%** menjadi **92%**.

@@ -3,7 +3,7 @@
   "functions": {
     "api/check.py": {
       "maxDuration": 60,
-      "includeFiles": "{typoDetectorV0.0.py,dictionary/**}"
+      "includeFiles": "{typoDetectorV0.0.py,contextCheck.py,dictionary/**}"
     }
   }
 }

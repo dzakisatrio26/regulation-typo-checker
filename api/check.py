@@ -25,7 +25,12 @@ Header tambahan untuk file besar yang diperiksa per bagian (halaman web):
 - X-OCR-Confusions: JSON [[op, a, b], ...] -> pola salah baca OCR tingkat
   dokumen yang dipakai bersama pola dari bagian itu sendiri.
 
-GET /api/check mengembalikan konfigurasi server: {"ocr_enabled", "max_upload_mb"}.
+Header `X-Context: 1` menjalankan pemeriksa konteks (contextCheck.py): kalimat yang
+dicurigai dikirim ke Gemini API. Hanya tersedia kalau env GEMINI_API_KEY terisi
+(opsional: TYPO_CONTEXT_MODELS dipisah koma, TYPO_CONTEXT_TIMEOUT dalam detik).
+Jangan mengisinya di server publik: siapa pun bisa menghabiskan kuotanya.
+
+GET /api/check mengembalikan konfigurasi server: {"ocr_enabled", "max_upload_mb", "context_available"}.
 
 Dipakai sebagai Vercel Python Function (class `handler`), atau dijalankan
 langsung untuk uji lokal - menyajikan web di public/ (index.html, typo.html, tabel.html) di http://localhost:8000:
@@ -59,15 +64,16 @@ MAX_UPLOAD_BYTES = int(float(os.environ.get("TYPO_MAX_UPLOAD_MB", "3")) * 1024 *
 _UNSAFE_FILENAME_CHARS = re.compile(r"[^\w .+()-]")
 
 
-def _load_detector():
-    """Muat typoDetectorV0.0.py (nama file bertitik tidak bisa di-import biasa)."""
-    spec = importlib.util.spec_from_file_location("typo_detector", ROOT / "typoDetectorV0.0.py")
+def _load_module(name: str, filename: str):
+    """Muat file di ROOT (nama typoDetectorV0.0.py bertitik, tidak bisa di-import biasa)."""
+    spec = importlib.util.spec_from_file_location(name, ROOT / filename)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-td = _load_detector()
+td = _load_module("typo_detector", "typoDetectorV0.0.py")
+context_check = _load_module("typo_context_check", "contextCheck.py")
 
 
 class OcrCache:
@@ -135,6 +141,15 @@ def _ocr_available() -> bool:
     return True
 
 
+@lru_cache(maxsize=1)
+def _context():
+    """Pemeriksa konteks dari environment; None = tidak tersedia."""
+    return context_check.from_settings(
+        os.environ.get("GEMINI_API_KEY", ""), os.environ.get("TYPO_CONTEXT_MODELS", ""),
+        float(os.environ.get("TYPO_CONTEXT_TIMEOUT") or 0),
+    )
+
+
 def _safe_filename(raw: str) -> str:
     name = Path(raw.replace("\\", "/")).name or "dokumen.pdf"
     name = _UNSAFE_FILENAME_CHARS.sub("_", name)[:120]
@@ -175,11 +190,12 @@ def _parse_confusions(raw: str):
     return {tuple(item) for item in json.loads(raw)}
 
 
-def check_pdf(filename: str, data: bytes, progress=None, ocr_confusions=None) -> dict:
+def check_pdf(filename: str, data: bytes, progress=None, ocr_confusions=None, context=None) -> dict:
     """
     Jalankan typo checker pada satu PDF (di folder sementara) dan kemas hasilnya.
     progress(stage, done, total, note) diteruskan ke process_pdf. ocr_confusions:
-    pola salah baca OCR dari seluruh dokumen (lihat ocr_signatures).
+    pola salah baca OCR dari seluruh dokumen (lihat ocr_signatures). context:
+    pemeriksa konteks (contextCheck.GeminiContext); None = tidak dijalankan.
     """
     if progress is not None:
         progress("load", 0, 1, "")
@@ -192,7 +208,7 @@ def check_pdf(filename: str, data: bytes, progress=None, ocr_confusions=None) ->
         output_dir.mkdir()
         summary = td.process_pdf(
             pdf_path, output_dir, dict_set, dict_list, stemmer, categories, ocr_enabled=ocr_enabled, progress=progress,
-            ocr_confusions=ocr_confusions, ocr_pages=ocr_cache.take(data),
+            ocr_confusions=ocr_confusions, ocr_pages=ocr_cache.take(data), context=context,
         )
         stem = pdf_path.stem
         rows = td.pd.read_csv(output_dir / f"{stem}_typos.csv", encoding="utf-8-sig").fillna("")
@@ -241,7 +257,8 @@ class handler(BaseHTTPRequestHandler):
         if self.headers.get("X-Mode") == "ocr-signatures":
             job = lambda progress=None: ocr_signatures(filename, data, progress)
         else:
-            job = lambda progress=None: check_pdf(filename, data, progress, confusions)
+            context = _context() if self.headers.get("X-Context") == "1" else None
+            job = lambda progress=None: check_pdf(filename, data, progress, confusions, context)
         if self.headers.get("X-Progress") == "1":
             return self._stream_check(job)
         try:
@@ -251,7 +268,10 @@ class handler(BaseHTTPRequestHandler):
         self._send_json(200, result)
 
     def do_GET(self):
-        self._send_json(200, {"ocr_enabled": _ocr_available(), "max_upload_mb": MAX_UPLOAD_BYTES / 1024 / 1024})
+        self._send_json(200, {
+            "ocr_enabled": _ocr_available(), "max_upload_mb": MAX_UPLOAD_BYTES / 1024 / 1024,
+            "context_available": _context() is not None,
+        })
 
     def _stream_check(self, job) -> None:
         """

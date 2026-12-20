@@ -284,6 +284,16 @@ REAL_WORD_LAMBDA = 0.3
 REAL_WORD_THRESHOLD = 3.48
 DETECT_REAL_WORD = True
 REAL_WORD_BOUNDARY = "<s>"
+# Pemeriksa konteks (V3, contextCheck.py): LLM membaca kalimat kata yang dicurigai.
+# Hanya berjalan kalau pemanggil memberi objek `context`. Kandidat REAL_WORD dengan
+# selisih skor di antara CONTEXT_EXTRA_THRESHOLD dan REAL_WORD_THRESHOLD ikut
+# dinilai, dan hanya dilaporkan kalau dinyatakan salah ketik.
+CONTEXT_CATEGORIES = {"TYPO", "SPACING", REAL_WORD_CATEGORY}
+HYPHENATION_DETAIL = "kata terpenggal tanda hubung"  # pemenggalan di ujung baris: tidak bergantung konteks
+CONTEXT_EXTRA_THRESHOLD = 2.0  # dipilih dengan eval/context (set "setel" dan typo sintetis)
+CONTEXT_EXTRA_MAX = 80  # per dokumen (selisih skor terbesar didahulukan)
+CONTEXT_SENTENCE_WORDS = 20  # kata di kiri dan kanan kata yang dinilai
+CONTEXT_MIN_SIMILARITY = 50  # saran LLM yang ejaannya lebih jauh dari ini diabaikan
 # Awalan yang di bahasa Inggris lazim ditulis dengan tanda hubung ("non-communicable").
 ENGLISH_PREFIXES = {
     "non", "sub", "anti", "post", "pre", "inter", "intra", "socio", "multi", "co", "self", "cross", "semi",
@@ -392,6 +402,11 @@ BOUND_PREFIXES = (
     "nir", "non", "panca", "para", "pasca", "poli", "pra", "pro", "purna", "semi", "serba", "sub",
     "super", "swa", "tele", "trans", "tri", "tuna", "ultra",
 )
+# Unsur terikat di depan kata berhuruf awal kapital memang diberi tanda hubung
+# (EYD V): "pasca-Krisis Kesehatan", "antar-Desa", "non-Indonesia".
+_HYPHENATED_PREFIX_PATTERN = re.compile(
+    r"^(?:antar|anti|ekstra|inter|intra|neo|non|pasca|pra|pro|semi|sub|super|trans|ultra)-([A-Z]\w+)$", re.I
+)
 # Gabungan kata yang mendapat konfiks ditulis serangkai (PUEBI), mis.
 # "dilipatgandakan" (di- + lipat ganda + -kan). Bentuk serangkai seperti ini
 # tidak ada di wordlist KBBI yang hanya memuat entri satu token.
@@ -438,6 +453,9 @@ class TypoCandidate:
     field_label: str = ""  # nama field untuk kandidat metadata ("Nomor", "Pejabat penetapan", ...)
     # False = hanya dicatat di CSV (mis. kata di dalam paragraf berbahasa Inggris).
     highlight: bool = True
+    # Penilaian konteks: "" (tidak dinilai), "typo", "benar" (disaring), "ragu", "baru" (ditemukan lewat konteks).
+    context_verdict: str = ""
+    margin: float = 0.0  # REAL_WORD: selisih skor n-gram
 
 
 class KbbiStemmer:
@@ -1067,6 +1085,12 @@ def _has_bound_prefix(normalized: str, dict_set: set, stemmer) -> bool:
         ):
             return True
     return False
+
+
+def _is_prefix_before_capital(raw_word: str, dict_set: set, stemmer) -> bool:
+    """True untuk unsur terikat + tanda hubung + kata sah berhuruf awal kapital ("pasca-Krisis")."""
+    found = _HYPHENATED_PREFIX_PATTERN.match(_STRIP_PATTERN.sub("", raw_word))
+    return bool(found) and found.group(1)[0].isupper() and _is_base_valid(found.group(1).lower(), dict_set, stemmer)
 
 
 def _split_two_words(text: str, is_valid, min_part_length: int = COMPOUND_MIN_PART_LENGTH) -> Optional[tuple]:
@@ -1741,6 +1765,9 @@ def classify_word(
             "category": "HISTORICAL_SPELLING",
         }
 
+    if _is_prefix_before_capital(raw_word, dict_set, stemmer):
+        return None
+
     if normalized in categories["old_variants"]:
         return {
             "suggestion": categories["old_variants"][normalized],
@@ -2151,6 +2178,8 @@ def process_page(
         # "term") memang bagian kata, jadi tidak dilaporkan sebagai pemenggalan.
         if item.get("hyphenation") and language == "en":
             continue
+        if item.get("hyphenation") and _is_prefix_before_capital(item["hyphenation"], dict_set, stemmer):
+            continue
         if item.get("hyphenation"):
             suggestion = normalize_word(item["text"])
             candidates.append(
@@ -2168,8 +2197,7 @@ def process_page(
                     source=source,
                     category="TYPO",
                     context=_context_text(words, index),
-                    detail="kata terpenggal tanda hubung; hasil konversi teks jadi "
-                    f"'{item['hyphenation']}'",
+                    detail=f"{HYPHENATION_DETAIL}; hasil konversi teks jadi '{item['hyphenation']}'",
                     bboxes=tuple(item["parts"]),
                 )
             )
@@ -2485,9 +2513,111 @@ def detect_real_word(
                 context=_context_text(words, i - 1),
                 detail=f"kata sah, tetapi '{best}' jauh lebih lazim dalam konteks ini (selisih skor n-gram {margin:.1f})",
                 bboxes=tuple(item.get("parts", ())),
+                margin=margin,
             )
         )
     return candidates
+
+
+def marked_sentence(words: list, index: int, length: int = 1, window: int = CONTEXT_SENTENCE_WORDS) -> str:
+    """
+    Potongan kalimat di sekitar words[index], dengan `length` kata yang dinilai
+    diapit «...». Tanda baca di tepi kata ditaruh di luar: kalau ikut diapit, LLM
+    menilai tanda bacanya ("«lebar.»" dianggap salah tulis).
+    """
+    raw = lambda item: item.get("raw_text", item["text"])
+    left = [raw(item) for item in words[max(0, index - window) : index]]
+    right = [raw(item) for item in words[index + length : index + length + window]]
+    head, core, tail = split_edges(" ".join(raw(item) for item in words[index : index + length]))
+    return " ".join(left + [f"{head}«{core}»{tail}"] + right)
+
+
+def split_edges(text: str) -> tuple:
+    """"(lebar.)," -> ("(", "lebar", ".),"); teks tanpa huruf/angka dikembalikan utuh sebagai inti."""
+    found = re.match(r"^([^\w]*)(.*?)([^\w]*)$", text, re.S)
+    return found.groups() if found.group(2) else ("", text, "")
+
+
+def usable_fix(original: str, fix: str, is_valid: Callable) -> bool:
+    """Perbaikan dari LLM dipakai hanya kalau semua katanya ada di dictionary, berbeda, dan ejaannya berdekatan."""
+    tokens = [normalize_word(token) for token in fix.split()]
+    plain = " ".join(normalize_word(token) for token in original.split())
+    return (
+        bool(tokens) and all(tokens) and " ".join(tokens) != plain and all(map(is_valid, tokens))
+        and fuzz.ratio(plain, " ".join(tokens)) >= CONTEXT_MIN_SIMILARITY
+    )
+
+
+def apply_context(candidates: list, extras: list, pages: list, context, is_valid: Callable,
+                  progress: Optional[Callable] = None) -> dict:
+    """
+    Nilai kandidat dengan `context` (contextCheck.GeminiContext atau objek lain
+    dengan judge(items, progress)). Mutasi in-place pada `candidates`:
+
+    - "typo" : tetap, alasan ditambahkan, saran diganti kalau saran LLM sah;
+    - "benar": REVIEW tidak di-highlight (tetap di CSV); HIGH tetap, diberi catatan;
+    - "ragu" atau tidak ternilai: tidak berubah.
+
+    `extras` (kandidat berambang longgar) hanya masuk kalau nilainya "typo" dan
+    perbaikannya kata sah yang ejaannya berdekatan (usable_fix): tanpa syarat itu
+    yang masuk kebanyakan soal gaya bahasa, bukan salah ketik.
+    is_valid(kata) = kata ada di dictionary. Return ringkasan untuk halaman web.
+    """
+    position = {
+        (page_number, item["block"], item["line"], item["word"]): (words, index)
+        for page_number, words, _ in pages
+        for index, item in reversed(list(enumerate(words)))
+    }
+    targets, items, numbers = [], [], {}
+    for c in candidates + extras:
+        found = position.get((c.page, c.block, c.line, c.word))
+        if found is None:
+            continue
+        words, index = found
+        # Kandidat dua kata ("di maksud", "dan dan") memakai bbox per kata.
+        length = 2 if " " in c.original_word and index + 1 < len(words) else 1
+        sentence = marked_sentence(words, index, length)
+        key = (sentence, c.original_word, c.suggestion)
+        if key not in numbers:
+            numbers[key] = len(items)
+            items.append({"kalimat": sentence, "kata": split_edges(c.original_word)[1], "saran": c.suggestion})
+        targets.append((c, numbers[key]))
+    summary = {"checked": len(items), "hidden": 0, "added": 0, "note": "", "models": []}
+    if not items:
+        return summary
+    _report(progress, "context", 0, len(items))
+    result = context.judge(items, lambda done, total: _report(progress, "context", done, total))
+    summary["note"], summary["models"] = result.note, list(result.models)
+    extra_ids = {id(c) for c in extras}
+    for c, number in targets:
+        verdict = result.verdicts[number]
+        is_extra = id(c) in extra_ids
+        if verdict is None:
+            continue
+        better = verdict.value == "typo" and usable_fix(c.original_word, verdict.suggestion, is_valid)
+        if is_extra and not better:
+            continue
+        c.context_verdict = verdict.value
+        reason = f"konteks: {verdict.reason}" if verdict.reason else "konteks"
+        if verdict.value == "typo":
+            suggestion = verdict.suggestion
+            if better and suggestion.lower() != c.suggestion.lower():
+                others = [c.suggestion] + [a for a in c.alternatives.split("|") if a and a != suggestion]
+                c.alternatives = "|".join([a for a in others if a][:SUGGESTION_ALTERNATIVES])
+                c.suggestion = suggestion
+                c.similarity = fuzz.ratio(normalize_word(c.original_word), normalize_word(suggestion))
+            c.detail = f"{c.detail}; {reason}" if c.detail and not is_extra else reason
+            if is_extra:
+                c.context_verdict = "baru"
+                candidates.append(c)
+                summary["added"] += 1
+        elif verdict.value == "benar" and c.status == "REVIEW":
+            c.highlight = False
+            c.detail = f"disaring {reason}"
+            summary["hidden"] += 1
+        elif verdict.value == "benar":
+            c.detail = f"{c.detail}; mungkin benar, {reason}" if c.detail else f"mungkin benar, {reason}"
+    return summary
 
 
 def detect_context_spacing(
@@ -2891,6 +3021,7 @@ def export_csv(candidates: list, output_path: Path, show_ocr_noise: bool = False
         "alternatives",
         "detail",
         "highlighted",
+        "context_verdict",
     ]
     df = pd.DataFrame(rows, columns=columns)
     # utf-8-sig (dengan BOM) supaya Excel di Windows membaca karakter non-ASCII
@@ -4195,6 +4326,7 @@ class DocumentAnalysis:
     ocr_signatures: dict = None  # ocr_token_signatures sebelum pemetaan OCR_*
     language: str = "id"  # "id", "en", atau "campuran" (halaman Inggris dan Indonesia)
     english_pages: int = 0
+    context: Optional[dict] = None  # ringkasan apply_context; None = pemeriksa konteks tidak dijalankan
 
 
 def _extract_pages(
@@ -4289,6 +4421,7 @@ def analyze_pdf(
     progress: Optional[Callable] = None,
     ocr_confusions: Optional[set] = None,
     ocr_pages: Optional[dict] = None,
+    context=None,
 ) -> DocumentAnalysis:
     """
     Extract (native, fallback OCR per halaman) -> perbaikan encoding per
@@ -4296,6 +4429,7 @@ def analyze_pdf(
     process_pdf supaya evaluasi korpus (eval/) tidak perlu menulis PDF.
     `progress(stage, done, total, note)` dipanggil per halaman (lihat _report).
     ocr_pages: hasil OCR per halaman dari pemeriksaan sebelumnya (lihat _extract_pages).
+    context: pemeriksa konteks (lihat apply_context); None = hasil tanpa LLM.
     """
     year = detect_document_year(pdf_path, doc)
     page_total = len(doc)
@@ -4385,6 +4519,7 @@ def analyze_pdf(
         **document_categories,
         "document_dictionary_words": sorted(document_vocabulary & (categories.get("english") or set())),
     }
+    extras = []  # REAL_WORD berambang longgar, hanya untuk pemeriksa konteks
     for done, (page_number, words, source) in enumerate(pages):
         _report(progress, "classify", done, len(pages))
         english = languages[page_number] == "en"
@@ -4415,10 +4550,10 @@ def analyze_pdf(
             # aturan stem) tidak ditandai dua kali.
             if DETECT_REAL_WORD and not english and not historical_document:
                 taken = {(c.page, c.block, c.line, c.word) for c in all_candidates if c.page == page_number}
-                all_candidates.extend(
-                    c for c in detect_real_word(words, page_number, pdf_path.name, document_categories)
-                    if (c.page, c.block, c.line, c.word) not in taken
-                )
+                loose = None if context is None else min(CONTEXT_EXTRA_THRESHOLD, REAL_WORD_THRESHOLD)
+                for c in detect_real_word(words, page_number, pdf_path.name, document_categories, loose):
+                    if (c.page, c.block, c.line, c.word) not in taken:
+                        (all_candidates if c.margin >= REAL_WORD_THRESHOLD else extras).append(c)
 
     _report(progress, "classify", len(pages), len(pages))
 
@@ -4441,9 +4576,23 @@ def analyze_pdf(
                 c.highlight = False
                 c.detail = f"{c.detail}; kemunculan berikutnya (hanya CSV)" if c.detail else "kemunculan berikutnya (hanya CSV)"
             seen_foreign.add(token)
+    context_summary = None
+    if context is not None:
+        judged = [] if historical_document else [
+            c for c in all_candidates
+            if c.category in CONTEXT_CATEGORIES and c.source == "native" and languages.get(c.page) == "id"
+            and c.status in ("HIGH", "REVIEW") and _is_highlighted(c, SHOW_OCR_NOISE)
+            and not c.detail.startswith(HYPHENATION_DETAIL)
+        ]
+        extras = sorted(extras, key=lambda c: -c.margin)[:CONTEXT_EXTRA_MAX]
+        known = {id(c) for c in all_candidates}
+        context_summary = apply_context(
+            judged, extras, pages, context, lambda word: _is_dictionary_valid(word, dict_set, stemmer), progress
+        )
+        all_candidates.extend(c for c in judged if id(c) not in known)
     return DocumentAnalysis(
         all_candidates, metadata_fields, meta_candidates, pages, pages_skipped, year, historical_era, encoding_fixes,
-        density, historical_document, ocr_signatures, language, english_pages,
+        density, historical_document, ocr_signatures, language, english_pages, context_summary,
     )
 
 
@@ -4459,6 +4608,7 @@ def process_pdf(
     progress: Optional[Callable] = None,
     ocr_confusions: Optional[set] = None,
     ocr_pages: Optional[dict] = None,
+    context=None,
 ) -> dict:
     """
     Proses satu PDF end-to-end: analyze_pdf -> highlight -> save.
@@ -4467,7 +4617,7 @@ def process_pdf(
     doc = fitz.open(pdf_path)
     analysis = analyze_pdf(
         doc, pdf_path, dict_set, dict_list, stemmer, categories, verbose, ocr_enabled, progress, ocr_confusions,
-        ocr_pages,
+        ocr_pages, context,
     )
     _report(progress, "output", 0, 1)
     all_candidates = analysis.candidates
@@ -4552,6 +4702,7 @@ def process_pdf(
         "metadata_issues": metadata_issues,
         "language": analysis.language,
         "english_pages": analysis.english_pages,
+        "context": analysis.context,
     }
 
 

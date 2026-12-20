@@ -49,6 +49,8 @@ typo_detector/
 ├── .venv/                  # virtual environment (lokal, tidak perlu dikomit)
 ├── requirements.txt
 ├── typoDetectorV0.0.py
+├── contextCheck.py         # pemeriksa konteks lewat Gemini API (V3, opsional)
+├── PERBANDINGAN_VERSI.md   # V2.7.2 vs V2.8 vs V3.0
 └── typo_detector_v0.md     # spesifikasi dasar (V0)
 ```
 
@@ -1209,6 +1211,59 @@ kali: `api/check.py` menahan hasil OCR tahap 1 di memori (`OcrCache`).
 `kbbi_keep.txt` dan `old_spelling_variants.txt` sebagian disusun dari tanda palsu di sampel eval
 yang sama, jadi angka teks bersih sedikit optimistis. `make_benchmark.py --kbbi-only` membuat
 benchmark KBBI tanpa menimpa `benchmark.jsonl` (isinya bergeser kalau kamus berubah).
+
+### 12. Pemeriksa konteks (V3.0, `contextCheck.py`)
+
+Tanda yang sudah jadi dinilai ulang oleh LLM yang membaca kalimatnya. Opsional: tanpa
+`GEMINI_API_KEY` tidak ada permintaan keluar, dan hasilnya sama dengan detektor biasa.
+
+- **Yang dinilai** (`apply_context`): TYPO, SPACING, dan REAL_WORD berstatus HIGH/REVIEW yang
+  di-highlight di halaman native berbahasa Indonesia. Pemenggalan di ujung baris tidak dinilai.
+- **Kandidat tambahan**: REAL_WORD berselisih skor 2,0-3,48 (`CONTEXT_EXTRA_THRESHOLD`), paling
+  banyak 80 per dokumen.
+- **Yang dikirim**: kalimat (20 kata di kiri dan kanan), kata yang diapit `«...»`, dan saran. Nama
+  berkas, halaman, dan pengguna tidak pernah ikut. `store: false`.
+
+| Penilaian | REVIEW | HIGH | Kandidat tambahan |
+|---|---|---|---|
+| `typo` | tetap, alasan ditambahkan | tetap | muncul sebagai REVIEW kalau perbaikannya kata sah yang ejaannya dekat |
+| `ragu` / tidak ternilai | tetap | tetap | dibuang |
+| `benar` | tidak di-highlight, tetap di CSV | tetap, diberi catatan | dibuang |
+
+**Model.** Utama `gemini-3.5-flash-lite` (3-8 detik per 20 kalimat), cadangan `gemini-3.8-flash`.
+Saat diuji (20 Desember 2026), 3.8 Flash tingkat gratis sering menjawab HTTP 503, atau butuh 74 detik
+untuk 10 kalimat. Galat, batas waktu (60 detik per dokumen), atau kuota habis: pindah model, lalu
+kembali ke hasil tanpa konteks dengan pemberitahuan.
+
+**Privasi.** Tingkat gratis Gemini memakai isi permintaan untuk pengembangan produk dan bisa dibaca
+peninjau manusia. Jangan dipakai untuk rancangan yang belum terbit; halaman web menyediakan kotak
+centang per pemeriksaan. Jangan mengisi `GEMINI_API_KEY` di deploy publik (Vercel): siapa pun bisa
+menghabiskan kuotanya.
+
+```powershell
+$env:GEMINI_API_KEY = "..."                                   # atau GEMINI_API_KEY=... di .env (dibaca eval saja)
+.\.venv\Scripts\python api\check.py                          # halaman web dengan kotak centang Periksa konteks
+.\.venv\Scripts\python eval\context\make_sheet.py            # butir yang akan dinilai -> tmp/context/sheet.csv
+.\.venv\Scripts\python eval\context\run.py --split setel      # ukur pada set penyetelan
+.\.venv\Scripts\python eval\context\run.py --split uji        # angka akhir; jangan dipakai menyetel prompt
+.\.venv\Scripts\python eval\context\extra.py                  # typo sintetis yang dilewati V2.8
+```
+
+**Data acuan** (`eval/context/labels.csv`, 1.307 butir dari 226 dokumen sampel). Labelnya dibuat
+**dua AI (Claude) yang bekerja terpisah, bukan manusia**: sama pada 93,9% butir (kappa 0,885). Yang
+berbeda diperiksa lagi, sisanya `ragu` dan dilaporkan terpisah. Dokumen dibagi tetap: "setel" dan
+"uji". Prompt, ambang, dan tanda baca di luar `«...»` hanya disetel pada "setel".
+
+| Set uji (77 dokumen) | Target | Hasil |
+|---|---|---|
+| Typo tetap terlihat | 97% | 98,7% (295/299) |
+| Tanda keliru tersembunyi | 60% | 72,5% (100/138) |
+| Tanda tambahan memang typo | 70% | 50% (2/4), belum tercapai; contohnya terlalu sedikit |
+
+28 dari 38 tanda keliru yang tersisa adalah "pasca-Krisis" di satu Permenkes. Aturan
+`_is_prefix_before_capital` yang menghapusnya dibuat **sesudah** set uji dilihat, jadi ketepatan 96,1%
+(tanpa aturan itu 88,1%) sedikit optimistis. Pada 38 typo kata sah sintetis yang dilewati V2.8, 37
+ditemukan kembali; dengan ambang 2,0, 25 di antaranya yang dikirim.
 
 ## Batasan V2
 

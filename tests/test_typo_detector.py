@@ -500,6 +500,23 @@ class KosakataV2Test(unittest.TestCase):
             self.assertEqual(self._spacing(*texts), [], texts)
 
 
+class PrefixBeforeCapitalTest(unittest.TestCase):
+    """Unsur terikat + kata berhuruf kapital diberi tanda hubung (EYD V)."""
+
+    setUpClass = classmethod(KosakataV2Test.setUpClass.__func__)
+
+    def check(self, word):
+        return td.classify_word(word, self.dict_set, self.dict_list, self.stemmer, categories=self.categories)
+
+    def test_sah(self):
+        for word in ("pasca-Krisis", "Pasca-Krisis", "pra-Krisis,", "antar-Desa.", "non-Indonesia"):
+            self.assertIsNone(self.check(word), word)
+
+    def test_tetap_ditandai(self):
+        for word in ("pasca-Krisiss", "Panca-Sila"):
+            self.assertIsNotNone(self.check(word), word)
+
+
 class RecallV26Test(unittest.TestCase):
     """Typo satu huruf yang di V2 terlewat (eval/nonword): skor fuzzy < 88, kata berimbuhan, stem, kata pendek."""
 
