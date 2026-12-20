@@ -85,7 +85,7 @@ Angka V3.0 diukur lewat halaman web di laptop, termasuk unggah dan menyiapkan ta
 
 | Teks dokumen | V2.8 | V3.0 |
 |---|---|---|
-| data **dukung** kertas kerja | `data` ditandai, saran *daya* | Disaring |
+| **data** dukung kertas kerja | `data` ditandai, saran *daya* | Disaring |
 | **nota** kesepahaman | `nota` ditandai, saran *kota* | Disaring |
 | Lain dari pada itu **sering** dengan keluarnya peraturan (UU 2/1960) | Terlewat | Ditemukan, saran *seiring* |
 | penanaman bahan **makan** (UU 2/1960) | Terlewat | Ditemukan, saran *makanan* |
